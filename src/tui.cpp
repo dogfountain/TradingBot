@@ -164,11 +164,13 @@ ftxui::Element tbl_cell(const std::string& s, int min_w) {
 void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
                   double p, bool cache_hit, bool filter_passed,
                   const Decision& decision, double bankroll, double loss_today,
-                  double ttl_sec, std::string_view llm_reply) {
+                  double ttl_sec, std::string_view llm_reply,
+                  std::string_view skip_reason) {
   if (!tui) return;
   const char* act = "SKIP";
   if (decision.action == Decision::Action::BUY) act = "BUY";
   else if (decision.action == Decision::Action::HOLD) act = "HOLD";
+  else if (skip_reason == "gate") act = "SKIP_GATE";
   TuiUiRow row;
   row.market_id = market.id;
   row.t = fmt_ts(decision.timestamp);
@@ -459,7 +461,7 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
 
     std::vector<Element> table_rows;
     table_rows.push_back(
-        hbox({tbl_cell("Time", 17) | bold, tbl_cell("Act", 5) | bold,
+        hbox({tbl_cell("Time", 17) | bold, tbl_cell("Act", 10) | bold,
               tbl_cell("Px", 7) | bold, tbl_cell("p", 7) | bold,
               tbl_cell("EV", 8) | bold, tbl_cell("TTL", 10) | bold,
               tbl_cell("Roll", 10) | bold, text("Question") | flex | bold}));
@@ -467,7 +469,7 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
       const auto& r = rows[i];
       table_rows.push_back(hbox({
           tbl_cell(r.t, 17),
-          tbl_cell(r.act, 5),
+          tbl_cell(r.act, 10),
           tbl_cell(r.price, 7),
           tbl_cell(r.p, 7),
           tbl_cell(r.ev, 8),

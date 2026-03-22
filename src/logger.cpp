@@ -1,5 +1,6 @@
 #include "logger.hpp"
 
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 
@@ -35,7 +36,7 @@ CsvLogger::CsvLogger(std::string path) : out_(path, std::ios::app) {
 void CsvLogger::log(const MarketSnapshot& market, double price, double p,
                     bool cache_hit, bool filter_passed, const Decision& decision,
                     double bankroll, double loss_today, const StrategyConfig& strat,
-                    double ttl_sec) {
+                    double ttl_sec, const char* skip_reason) {
   std::lock_guard<std::mutex> lock(mu_);
   std::ostringstream ts;
   ts << std::fixed << decision.timestamp;
@@ -43,6 +44,8 @@ void CsvLogger::log(const MarketSnapshot& market, double price, double p,
   if (decision.action == Decision::Action::BUY) act = "BUY";
   else if (decision.action == Decision::Action::HOLD)
     act = "HOLD";
+  else if (skip_reason && std::strcmp(skip_reason, "gate") == 0)
+    act = "SKIP_GATE";
   out_ << ts.str() << ',' << csv_escape(market.id) << ','
        << csv_escape(market.question) << ',' << price << ',' << p << ','
        << (cache_hit ? "1" : "0") << ',' << (filter_passed ? "1" : "0") << ','

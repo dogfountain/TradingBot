@@ -137,8 +137,8 @@ double signal_ttl_sec(const MarketSnapshot& m, const Decision& d) noexcept {
 void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
                   StrategyConfig& strat, ProbabilityCache& prob_cache,
                   LLMClient* llm, RiskEngine& risk, TradeExecutor& executor,
-                  CsvLogger& logger, BuyOutcomeTracker* outcomes, TuiShared* tui,
-                  std::atomic<bool>& run, int poll_sec,
+                  CsvLogger& logger, BuyOutcomeTracker* outcomes,
+                  TuiShared* tui, std::atomic<bool>& run, int poll_sec,
                   CurlHttpClient& binance_http, bool binance_spot_enabled) {
   while (run) {
     if (outcomes) outcomes->poll(pm);
@@ -207,15 +207,22 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
         llm_excerpt = "— (no LLM)";
       }
 
-      const Decision decision =
-          decide(p, price, risk.get_bankroll(), strat);
+      Decision decision = decide(p, price, risk.get_bankroll(), strat);
+      const char* skip_reason = nullptr;
+      if (decision.action == Decision::Action::BUY && outcomes &&
+          !outcomes->allows_buy()) {
+        decision = Decision::skip_with_ev(decision.ev);
+        skip_reason = "gate";
+      }
 
       logger.log(market, price, p, cache_hit, filter_passed, decision,
                  risk.get_bankroll(), risk.get_loss_today_usd(), strat,
-                 signal_ttl_sec(market, decision));
+                 signal_ttl_sec(market, decision), skip_reason);
       tui_push_log(tui, market, price, p, cache_hit, filter_passed, decision,
                    risk.get_bankroll(), risk.get_loss_today_usd(),
-                   signal_ttl_sec(market, decision), llm_excerpt);
+                   signal_ttl_sec(market, decision), llm_excerpt,
+                   skip_reason ? std::string_view(skip_reason)
+                               : std::string_view());
 
       if (decision.action != Decision::Action::BUY) continue;
       if (outcomes) outcomes->record_buy(market, decision, price);
@@ -349,8 +356,9 @@ int main() {
         env_or("BUY_OUTCOME_PENDING_PATH", "buy_outcomes_pending.json");
     const int grace = env_int("OUTCOME_GRACE_AFTER_END_SEC", 0);
     const int abandon = env_int("OUTCOME_ABANDON_AFTER_SEC", 864000);
-    outcomes = std::make_unique<BuyOutcomeTracker>(
-        buy_outcome_csv, buy_outcome_pending, grace, abandon);
+    outcomes = std::make_unique<BuyOutcomeTracker>(buy_outcome_csv,
+                                                   buy_outcome_pending, grace,
+                                                   abandon);
   }
 
   const int poll_sec = env_int("POLL_INTERVAL_SEC", 60);

@@ -4,6 +4,7 @@
 #include "types.hpp"
 
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -37,6 +38,13 @@ class BuyOutcomeTracker {
 
   void poll(const PolymarketClient& pm);
 
+  /**
+   * When the gate is on: require rolling win rate over the last
+   * `gate_lookback_` resolved outcomes (not all-time) to be >= `gate_min_win_rate_`
+   * once there are at least `gate_min_resolved_` samples in that window.
+   */
+  bool allows_buy() const;
+
  private:
   struct Pending {
     std::uint64_t signal_id = 0;
@@ -55,7 +63,7 @@ class BuyOutcomeTracker {
   void load_pending();
   void save_pending() const;
   void load_stats();
-  void save_stats() const;
+  void save_stats();
 
   std::string csv_path_;
   std::string pending_path_;
@@ -67,4 +75,12 @@ class BuyOutcomeTracker {
   int resolved_total_ = 0;
   std::vector<Pending> pending_;
   mutable std::mutex mu_;
+
+  /** Last N resolved outcomes (1 = win, 0 = loss), newest at back. */
+  std::deque<std::uint8_t> recent_resolved_wins_;
+  /** When true, can block BUYs from a low rolling win rate (often stops all trades). */
+  bool gate_enabled_ = false;
+  double gate_min_win_rate_ = 0.55;
+  int gate_min_resolved_ = 8;
+  int gate_lookback_ = 30;
 };

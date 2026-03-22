@@ -49,7 +49,8 @@ struct TuiShared {
 void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
                   double p, bool cache_hit, bool filter_passed,
                   const Decision& decision, double bankroll, double loss_today,
-                  double ttl_sec, std::string_view llm_reply = {});
+                  double ttl_sec, std::string_view llm_reply = {},
+                  std::string_view skip_reason = {});
 
 void tui_set_poll_error(TuiShared* tui, const std::string& err);
 void tui_clear_poll_error(TuiShared* tui);

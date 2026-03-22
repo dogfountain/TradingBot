@@ -1,226 +1,82 @@
 [
   {
-    "entry_yes_price": 0.715,
-    "expires_at": 1774186200,
-    "market_id": "1672020",
-    "question": "Ethereum Up or Down - March 22, 9:15AM-9:30AM ET",
-    "signal_id": 131,
-    "signal_time": 1774185753
+    "entry_yes_price": 0.5,
+    "expires_at": 1774193700,
+    "market_id": "1672834",
+    "question": "BNB Up or Down - March 22, 11:30AM-11:35AM ET",
+    "signal_id": 54,
+    "signal_time": 1774193208
   },
   {
     "entry_yes_price": 0.5,
-    "expires_at": 1774186200,
-    "market_id": "1672008",
-    "question": "Dogecoin Up or Down - March 22, 9:15AM-9:30AM ET",
-    "signal_id": 132,
-    "signal_time": 1774185755
-  },
-  {
-    "entry_yes_price": 0.47,
-    "expires_at": 1774186200,
-    "market_id": "1672034",
-    "question": "XRP Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 133,
-    "signal_time": 1774185759
+    "expires_at": 1774193700,
+    "market_id": "1672839",
+    "question": "Dogecoin Up or Down - March 22, 11:30AM-11:35AM ET",
+    "signal_id": 56,
+    "signal_time": 1774193305
   },
   {
     "entry_yes_price": 0.5,
-    "expires_at": 1774186200,
-    "market_id": "1672036",
-    "question": "BNB Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 134,
-    "signal_time": 1774185776
+    "expires_at": 1774193700,
+    "market_id": "1672837",
+    "question": "Hyperliquid Up or Down - March 22, 11:30AM-11:35AM ET",
+    "signal_id": 57,
+    "signal_time": 1774193307
   },
   {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774186200,
-    "market_id": "1672013",
-    "question": "BNB Up or Down - March 22, 9:15AM-9:30AM ET",
-    "signal_id": 135,
-    "signal_time": 1774185784
-  },
-  {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774186200,
-    "market_id": "1672033",
-    "question": "Bitcoin Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 136,
-    "signal_time": 1774185795
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774186200,
-    "market_id": "1672035",
-    "question": "Hyperliquid Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 137,
-    "signal_time": 1774185866
-  },
-  {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774186200,
-    "market_id": "1672032",
-    "question": "Ethereum Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 138,
-    "signal_time": 1774185887
-  },
-  {
-    "entry_yes_price": 0.475,
-    "expires_at": 1774186200,
-    "market_id": "1672010",
-    "question": "Bitcoin Up or Down - March 22, 9:15AM-9:30AM ET",
-    "signal_id": 139,
-    "signal_time": 1774185894
-  },
-  {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774186200,
-    "market_id": "1672011",
-    "question": "Hyperliquid Up or Down - March 22, 9:15AM-9:30AM ET",
-    "signal_id": 140,
-    "signal_time": 1774185898
-  },
-  {
-    "entry_yes_price": 0.51,
-    "expires_at": 1774186200,
-    "market_id": "1672037",
-    "question": "Solana Up or Down - March 22, 9:25AM-9:30AM ET",
-    "signal_id": 141,
-    "signal_time": 1774185999
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774186500,
-    "market_id": "1672046",
-    "question": "Hyperliquid Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 142,
-    "signal_time": 1774186026
-  },
-  {
-    "entry_yes_price": 0.52,
-    "expires_at": 1774184400,
-    "market_id": "1681599",
-    "question": "Bitcoin above 68,000 on March 22, 9AM ET?",
-    "signal_id": 80,
-    "signal_time": 1774183827
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774184400,
-    "market_id": "1681600",
-    "question": "Bitcoin above 68,800 on March 22, 9AM ET?",
-    "signal_id": 82,
-    "signal_time": 1774183834
-  },
-  {
-    "entry_yes_price": 0.245,
-    "expires_at": 1774184400,
-    "market_id": "1681603",
-    "question": "Bitcoin above 70,000 on March 22, 9AM ET?",
-    "signal_id": 83,
-    "signal_time": 1774183836
-  },
-  {
-    "entry_yes_price": 0.49,
-    "expires_at": 1774184400,
-    "market_id": "1681614",
-    "question": "Ethereum above 2,155 on March 22, 9AM ET?",
-    "signal_id": 84,
-    "signal_time": 1774183840
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774184400,
-    "market_id": "1681601",
-    "question": "Bitcoin above 69,200 on March 22, 9AM ET?",
-    "signal_id": 89,
-    "signal_time": 1774183904
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774184400,
-    "market_id": "1681610",
-    "question": "Ethereum above 2,095 on March 22, 9AM ET?",
-    "signal_id": 90,
-    "signal_time": 1774183904
+    "entry_yes_price": 0.505,
+    "expires_at": 1774193700,
+    "market_id": "1672840",
+    "question": "Bitcoin Up or Down - March 22, 11:30AM-11:35AM ET",
+    "signal_id": 59,
+    "signal_time": 1774193385
   },
   {
     "entry_yes_price": 0.25,
-    "expires_at": 1774184400,
-    "market_id": "1681604",
-    "question": "Bitcoin above 70,400 on March 22, 9AM ET?",
-    "signal_id": 96,
-    "signal_time": 1774183974
+    "expires_at": 1774193400,
+    "market_id": "1672778",
+    "question": "Dogecoin Up or Down - March 22, 11:15AM-11:30AM ET",
+    "signal_id": 49,
+    "signal_time": 1774193017
   },
   {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774184400,
-    "market_id": "1681613",
-    "question": "Ethereum above 2,140 on March 22, 9AM ET?",
-    "signal_id": 97,
-    "signal_time": 1774184024
+    "entry_yes_price": 0.49,
+    "expires_at": 1774193400,
+    "market_id": "1672781",
+    "question": "BNB Up or Down - March 22, 11:15AM-11:30AM ET",
+    "signal_id": 50,
+    "signal_time": 1774193029
   },
   {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774184400,
-    "market_id": "1681609",
-    "question": "Ethereum above 2,065 on March 22, 9AM ET?",
-    "signal_id": 102,
-    "signal_time": 1774184095
+    "entry_yes_price": 0.445,
+    "expires_at": 1774193400,
+    "market_id": "1672827",
+    "question": "XRP Up or Down - March 22, 11:25AM-11:30AM ET",
+    "signal_id": 51,
+    "signal_time": 1774193035
   },
   {
-    "entry_yes_price": 0.495,
-    "expires_at": 1774184400,
-    "market_id": "1681602",
-    "question": "Bitcoin above 69,600 on March 22, 9AM ET?",
-    "signal_id": 104,
-    "signal_time": 1774184168
+    "entry_yes_price": 0.335,
+    "expires_at": 1774193400,
+    "market_id": "1672783",
+    "question": "Bitcoin Up or Down - March 22, 11:15AM-11:30AM ET",
+    "signal_id": 52,
+    "signal_time": 1774193181
   },
   {
-    "entry_yes_price": 0.495,
-    "expires_at": 1774184400,
-    "market_id": "1681612",
-    "question": "Ethereum above 2,125 on March 22, 9AM ET?",
-    "signal_id": 105,
-    "signal_time": 1774184169
+    "entry_yes_price": 0.45,
+    "expires_at": 1774193400,
+    "market_id": "1672829",
+    "question": "BNB Up or Down - March 22, 11:25AM-11:30AM ET",
+    "signal_id": 53,
+    "signal_time": 1774193187
   },
   {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774186500,
-    "market_id": "1672038",
-    "question": "Bitcoin Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 143,
-    "signal_time": 1774186104
-  },
-  {
-    "entry_yes_price": 0.485,
-    "expires_at": 1774186500,
-    "market_id": "1672044",
-    "question": "XRP Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 144,
-    "signal_time": 1774186109
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774186500,
-    "market_id": "1672048",
-    "question": "Dogecoin Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 145,
-    "signal_time": 1774186111
-  },
-  {
-    "entry_yes_price": 0.495,
-    "expires_at": 1774186500,
-    "market_id": "1672051",
-    "question": "Ethereum Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 146,
-    "signal_time": 1774186113
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774186500,
-    "market_id": "1672040",
-    "question": "BNB Up or Down - March 22, 9:30AM-9:35AM ET",
-    "signal_id": 147,
-    "signal_time": 1774186118
+    "entry_yes_price": 0.685,
+    "expires_at": 1774193400,
+    "market_id": "1672828",
+    "question": "Dogecoin Up or Down - March 22, 11:25AM-11:30AM ET",
+    "signal_id": 55,
+    "signal_time": 1774193282
   }
 ]

@@ -128,6 +128,11 @@ class Summary:
 
 def summarize(rows: list[dict[str, str]]) -> Summary:
     act = Counter((r.get("action") or "?").upper() for r in rows)
+    skip_like = sum(
+        1
+        for r in rows
+        if (r.get("action") or "").upper().startswith("SKIP")
+    )
     ch = sum(1 for r in rows if r.get("cache_hit") == "1")
     fp = sum(1 for r in rows if r.get("filter_passed") == "1")
     last = rows[-1] if rows else {}
@@ -135,7 +140,7 @@ def summarize(rows: list[dict[str, str]]) -> Summary:
         rows=len(rows),
         buys=act.get("BUY", 0),
         holds=act.get("HOLD", 0),
-        skips=act.get("SKIP", 0),
+        skips=skip_like,
         cache_hits=ch,
         filter_pass=fp,
         last_bankroll=last.get("bankroll", "—"),
