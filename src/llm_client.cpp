@@ -1,0 +1,272 @@
+#include "llm_client.hpp"
+
+#include "strategy.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <iomanip>
+#include <regex>
+#include <sstream>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+std::string trim_copy(std::string s) {
+  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\n' ||
+                        s.back() == '\r'))
+    s.pop_back();
+  std::size_t i = 0;
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
+                          s[i] == '\r'))
+    ++i;
+  return s.substr(i);
+}
+
+std::string format_iso_utc(std::time_t t) {
+  std::tm tm{};
+#if defined(_WIN32)
+  gmtime_s(&tm, &t);
+#else
+  gmtime_r(&t, &tm);
+#endif
+  char buf[32];
+  if (std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm) == 0)
+    return {};
+  return std::string(buf);
+}
+
+std::string build_rich_prompt(const MarketSnapshot& m, std::time_t now_utc,
+                              const SpotPriceContext& spot) {
+  std::ostringstream o;
+  o << std::fixed;
+  o << "You estimate the probability that a prediction-market YES outcome "
+       "resolves TRUE (wins).\n\n"
+       "Use every field below. Time-to-resolution and liquidity affect how "
+       "much weight to put on the current order-book prices versus fundamentals.\n"
+       "YES and NO are complementary outcomes; YES price + NO price should be "
+       "near 1 before fees.\n\n"
+       "--- Market ---\n"
+       "market_id: "
+    << m.id
+    << "\n"
+       "question: "
+    << m.question
+    << "\n\n"
+       "--- Timing (UTC) ---\n"
+       "signal_time_utc: "
+    << format_iso_utc(now_utc) << "\n";
+  if (m.expires_at > 0) {
+    o << "resolution_end_utc: " << format_iso_utc(m.expires_at) << "\n";
+    const double ttl =
+        static_cast<double>(m.expires_at) - static_cast<double>(now_utc);
+    o << "seconds_to_resolution: " << static_cast<std::int64_t>(ttl) << "\n";
+  } else {
+    o << "resolution_end_utc: (unknown)\n"
+         "seconds_to_resolution: (unknown)\n";
+  }
+  o << "\n--- Prices (0–1 scale) ---\n"
+       "yes_price (implied P(YES)): "
+    << std::setprecision(6) << m.yes_price
+    << "\n"
+       "no_price (implied P(NO)): " << std::setprecision(6) << m.no_price
+    << "\n";
+  {
+    const double sum = m.yes_price + m.no_price;
+    const double spread = 1.0 - sum;
+    o << "yes_plus_no: " << std::setprecision(6) << sum
+      << "  (spread_vs_par: " << std::setprecision(6) << spread << ")\n";
+  }
+  o << "\n--- Activity (Gamma / snapshot) ---\n"
+       "volume_usd: " << std::setprecision(2) << m.volume
+    << "\n"
+       "open_interest_usd: " << std::setprecision(2) << m.open_interest
+    << "\n\n"
+       "--- Binance spot (public 24h ticker, USDT) ---\n";
+  if (spot.has_data) {
+    o << "symbol: " << spot.symbol << "\nlast_price_usdt: "
+      << std::setprecision(8) << spot.last_price_usdt
+      << "\nchange_24h_pct: " << std::setprecision(4) << spot.change_24h_pct
+      << "\nquote_volume_24h_usdt: " << std::setprecision(2)
+      << spot.quote_volume_24h_usdt << "\n\n";
+  } else {
+    o << "(no mapped symbol from question keywords, fetch failed, or "
+         "Binance spot disabled)\n\n";
+  }
+  o << "--- Answer format ---\n"
+       "Reply using exactly this structure and these section headers "
+       "(ALL CAPS, as written):\n\n"
+       "AGREE_WITH_YES:\n"
+       "- List bullet points: factors that support YES resolving TRUE "
+       "(e.g. order book vs Binance, momentum, time left, liquidity).\n"
+       "- At least one line starting with \"- \"; use \"- (none)\" if nothing "
+       "supports YES.\n\n"
+       "AGAINST_YES:\n"
+       "- List bullet points: factors that argue against YES or favor NO.\n"
+       "- At least one line starting with \"- \"; use \"- (none)\" if nothing "
+       "argues against YES.\n\n"
+       "SENTIMENT: one word only — bullish, bearish, neutral, or mixed "
+       "(your overall lean on whether YES is attractive relative to the "
+       "current yes_price).\n\n"
+       "P(YES): Put a single decimal between 0 and 1 on this line after the "
+       "colon, e.g. P(YES): 0.47\n"
+       "The P(YES): line must be the last non-empty line of your reply.";
+  return o.str();
+}
+
+}  // namespace
+
+double extract_probability(const std::string& text, double fallback) {
+  auto trim_sv = [](std::string_view s) -> std::string_view {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() &&
+           (s.back() == ' ' || s.back() == '\t' || s.back() == '\r'))
+      s.remove_suffix(1);
+    return s;
+  };
+  auto strip_md = [](std::string s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+      if (c == '*' || c == '`' || c == '_') continue;
+      out += static_cast<char>(c);
+    }
+    return out;
+  };
+  // Prefer explicit "P(YES): 0.##" / ".##" (scan lines bottom-up). Allow .5
+  // without leading 0; icase; tolerate markdown around tokens.
+  static const std::regex re_py_line(
+      R"(P\s*\(\s*YES\s*\)\s*:\s*(0(?:\.\d+)?|1(?:\.0*)?|\.\d+))",
+      std::regex::icase);
+  {
+    std::vector<std::string> lines;
+    {
+      std::string_view rest = text;
+      while (!rest.empty()) {
+        std::size_t nl = rest.find('\n');
+        std::string_view line =
+            nl == std::string_view::npos ? rest : rest.substr(0, nl);
+        line = trim_sv(line);
+        lines.emplace_back(line.begin(), line.end());
+        if (nl == std::string_view::npos) break;
+        rest.remove_prefix(nl + 1);
+      }
+    }
+    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+      if (it->empty()) continue;
+      const std::string cleaned = strip_md(*it);
+      std::smatch m;
+      if (std::regex_search(cleaned, m, re_py_line)) {
+        try {
+          std::string num = m[1].str();
+          const double v = std::strtod(num.c_str(), nullptr);
+          if (v >= 0.0 && v <= 1.0) return clamp(v, 0.0, 1.0);
+        } catch (...) {
+        }
+      }
+    }
+  }
+  std::string_view last_line;
+  {
+    std::string_view rest = text;
+    while (!rest.empty()) {
+      std::size_t nl = rest.find('\n');
+      std::string_view line =
+          nl == std::string_view::npos ? rest : rest.substr(0, nl);
+      line = trim_sv(line);
+      if (!line.empty()) last_line = line;
+      if (nl == std::string_view::npos) break;
+      rest.remove_prefix(nl + 1);
+    }
+  }
+  if (!last_line.empty()) {
+    try {
+      std::string s = strip_md(std::string(last_line.begin(), last_line.end()));
+      std::size_t pos = 0;
+      const double v = std::stod(s, &pos);
+      if (pos == s.size() && v >= 0.0 && v <= 1.0) return clamp(v, 0.0, 1.0);
+    } catch (...) {
+    }
+  }
+  static const std::regex re(R"(\b(0(?:\.\d+)?|1(?:\.0*)?)\b)");
+  std::sregex_iterator it(text.begin(), text.end(), re), end;
+  double last = fallback;
+  bool any = false;
+  for (; it != end; ++it) {
+    try {
+      const double v = std::stod((*it)[0].str());
+      if (v >= 0.0 && v <= 1.0) {
+        last = v;
+        any = true;
+      }
+    } catch (...) {
+    }
+  }
+  if (any) return clamp(last, 0.0, 1.0);
+  return fallback;
+}
+
+LLMClient::LLMClient(std::string api_key, std::string base_url,
+                     LlmProvider provider, std::string openai_model)
+    : api_key_(std::move(api_key)),
+      base_url_(std::move(base_url)),
+      provider_(provider),
+      openai_model_(std::move(openai_model)) {}
+
+LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
+                                            std::time_t now_utc,
+                                            const SpotPriceContext& spot) {
+  const std::string user = build_rich_prompt(market, now_utc, spot);
+  const double price = market.yes_price;
+
+  try {
+    if (provider_ == LlmProvider::Anthropic) {
+      nlohmann::json messages = nlohmann::json::array();
+      messages.push_back(
+          nlohmann::json{{"role", "user"}, {"content", user}});
+      nlohmann::json body = {{"model", "claude-3-5-haiku-20241022"},
+                              {"max_tokens", 512},
+                              {"messages", messages}};
+      std::vector<std::pair<std::string, std::string>> headers = {
+          {"Content-Type", "application/json"},
+          {"x-api-key", api_key_},
+          {"anthropic-version", "2023-06-01"}};
+      const std::string res =
+          http_.post(base_url_, body.dump(), headers);
+      auto j = nlohmann::json::parse(res, nullptr, false);
+      if (!j.is_object()) return {price, ""};
+      if (!j.contains("content") || !j["content"].is_array() ||
+          j["content"].empty())
+        return {price, ""};
+      std::string content = j["content"][0].value("text", "");
+      content = trim_copy(std::move(content));
+      return {extract_probability(content, price), content};
+    }
+
+    nlohmann::json oa_messages = nlohmann::json::array();
+    oa_messages.push_back(
+        nlohmann::json{{"role", "user"}, {"content", user}});
+    nlohmann::json body = {{"model", openai_model_},
+                            {"max_tokens", 512},
+                            {"messages", oa_messages}};
+    std::vector<std::pair<std::string, std::string>> headers = {
+        {"Content-Type", "application/json"}};
+    if (!api_key_.empty()) {
+      headers.emplace_back("Authorization", "Bearer " + api_key_);
+    }
+    const std::string res = http_.post(base_url_, body.dump(), headers);
+    auto j = nlohmann::json::parse(res, nullptr, false);
+    if (!j.is_object() || !j.contains("choices") ||
+        !j["choices"].is_array() || j["choices"].empty())
+      return {price, ""};
+    const auto& ch = j["choices"][0];
+    std::string content =
+        ch.value("message", nlohmann::json::object()).value("content", "");
+    content = trim_copy(std::move(content));
+    return {extract_probability(content, price), content};
+  } catch (...) {
+    return {price, ""};
+  }
+}

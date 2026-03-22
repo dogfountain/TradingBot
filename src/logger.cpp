@@ -1,0 +1,55 @@
+#include "logger.hpp"
+
+#include <iomanip>
+#include <sstream>
+
+namespace {
+
+std::string csv_escape(std::string_view s) {
+  std::string out;
+  out.reserve(s.size() + 2);
+  bool need_quote = false;
+  for (char c : s) {
+    if (c == '"' || c == ',' || c == '\n' || c == '\r') need_quote = true;
+  }
+  if (need_quote) out += '"';
+  for (char c : s) {
+    if (c == '"') out += "\"\"";
+    else out += c;
+  }
+  if (need_quote) out += '"';
+  return out;
+}
+
+}  // namespace
+
+CsvLogger::CsvLogger(std::string path) : out_(path, std::ios::app) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (out_.tellp() == 0) {
+    out_ << "timestamp,market_id,question,price,p,cache_hit,filter_passed,"
+            "action,position_size,ev,kelly_fraction,log_return,bankroll,"
+            "loss_today,config_kelly,config_min_ev,config_fee_rate,ttl_sec\n";
+  }
+}
+
+void CsvLogger::log(const MarketSnapshot& market, double price, double p,
+                    bool cache_hit, bool filter_passed, const Decision& decision,
+                    double bankroll, double loss_today, const StrategyConfig& strat,
+                    double ttl_sec) {
+  std::lock_guard<std::mutex> lock(mu_);
+  std::ostringstream ts;
+  ts << std::fixed << decision.timestamp;
+  const char* act = "SKIP";
+  if (decision.action == Decision::Action::BUY) act = "BUY";
+  else if (decision.action == Decision::Action::HOLD)
+    act = "HOLD";
+  out_ << ts.str() << ',' << csv_escape(market.id) << ','
+       << csv_escape(market.question) << ',' << price << ',' << p << ','
+       << (cache_hit ? "1" : "0") << ',' << (filter_passed ? "1" : "0") << ','
+       << act << ',' << decision.position_size_usd << ',' << decision.ev << ','
+       << decision.kelly_fraction << ',' << decision.log_return << ','
+       << bankroll << ',' << loss_today << ',' << strat.kelly_fraction << ','
+       << strat.min_ev_threshold << ',' << strat.fee_rate << ','
+       << ttl_sec << '\n';
+  out_.flush();
+}

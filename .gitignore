@@ -1,0 +1,12 @@
+/bot
+build/
+cmake-build-*/
+.cache/
+*.csv
+.env
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.venv-tui/
+venv/
