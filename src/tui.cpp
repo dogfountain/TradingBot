@@ -10,7 +10,6 @@
 #include <sstream>
 #include <string_view>
 #include <thread>
-#include <unordered_set>
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
@@ -80,26 +79,59 @@ std::string normalize_llm_reply(std::string_view s) {
   return out;
 }
 
-/** One log row: multi-line LLM text with [ACT] prefix and wrapped lines. */
-ftxui::Element llm_log_block(std::string_view act, const std::string& llm) {
+bool is_buy_act(std::string_view act) { return act == "BUY"; }
+
+bool is_skip_act(std::string_view act) {
+  return act.size() >= 4 && act.compare(0, 4, "SKIP") == 0;
+}
+
+ftxui::Color semantic_act_color(std::string_view act) {
   using namespace ftxui;
-  const Color c = Color::RGB(160, 210, 190);
+  if (is_buy_act(act)) return Color::RGB(120, 226, 168);
+  if (is_skip_act(act)) return Color::Red;
+  return Color::RGB(200, 200, 210);
+}
+
+/** Purple accent for market id + question above each LLM reply (matches mid column). */
+constexpr uint8_t k_llm_market_purple_r = 125;
+constexpr uint8_t k_llm_market_purple_g = 95;
+constexpr uint8_t k_llm_market_purple_b = 255;
+
+/** One log row: market id + question, then multi-line LLM with [ACT] prefix. */
+ftxui::Element llm_log_block(std::string_view act, const std::string& market_id,
+                             const std::string& question, const std::string& llm) {
+  using namespace ftxui;
+  const Color c = semantic_act_color(act);
+  const Color market_c =
+      Color::RGB(k_llm_market_purple_r, k_llm_market_purple_g, k_llm_market_purple_b);
   const std::string prefix = std::string("[") + std::string(act) + "] ";
   const std::string cont_indent(prefix.size(), ' ');
-  if (llm.empty()) return text(prefix + "—") | color(c);
+  std::vector<Element> top;
+  if (!market_id.empty()) {
+    top.push_back(text(std::string("mkt ") + market_id) | color(market_c));
+  }
+  {
+    const std::string qdisp = question.empty() ? std::string("—") : question;
+    top.push_back(paragraph(qdisp) | color(market_c));
+  }
 
   std::vector<Element> blocks;
-  std::istringstream iss(llm);
-  std::string line;
-  bool first = true;
-  while (std::getline(iss, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
-    const std::string row = first ? (prefix + line) : (cont_indent + line);
-    blocks.push_back(paragraph(row) | color(c) | flex);
-    first = false;
+  if (llm.empty()) {
+    blocks.push_back(text(prefix + "—") | color(c));
+  } else {
+    std::istringstream iss(llm);
+    std::string line;
+    bool first = true;
+    while (std::getline(iss, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      const std::string row = first ? (prefix + line) : (cont_indent + line);
+      blocks.push_back(paragraph(row) | color(c) | flex);
+      first = false;
+    }
+    if (blocks.empty()) blocks.push_back(text(prefix + "—") | color(c));
   }
-  if (blocks.empty()) return text(prefix + "—") | color(c);
-  return vbox(std::move(blocks));
+  top.push_back(vbox(std::move(blocks)));
+  return vbox(std::move(top));
 }
 
 std::string sparkline(const std::vector<double>& vals, size_t max_w) {
@@ -192,9 +224,12 @@ void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
     }
   }
   row.roll = fmt_double(bankroll, 1);
-  row.q = trunc_q(market.question, 64);
+  row.q = market.question;
   {
     std::string s = normalize_llm_reply(llm_reply);
+    if (!skip_reason.empty()) {
+      s = std::string("[") + std::string(skip_reason) + "]\n" + s;
+    }
     if (s.empty()) s = "—";
     constexpr size_t kMaxLlmChars = 256 * 1024;
     if (s.size() > kMaxLlmChars) s.resize(kMaxLlmChars);
@@ -240,6 +275,12 @@ void tui_on_poll_started(TuiShared* tui, size_t market_count) {
   tui->last_market_count = market_count;
 }
 
+void tui_set_scan_summary(TuiShared* tui, std::string line) {
+  if (!tui) return;
+  std::lock_guard<std::mutex> lock(tui->mu);
+  tui->scan_summary_line = std::move(line);
+}
+
 void tui_on_sigint() {
   if (g_active_screen) g_active_screen->Exit();
 }
@@ -279,6 +320,7 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
     size_t last_market_count = 0;
     bool follow_tail = true;
     int scroll_top = 0;
+    std::string scan_summary_line;
     {
       std::lock_guard<std::mutex> lock(state.mu);
       rows = state.recent;
@@ -296,12 +338,14 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
       last_market_count = state.last_market_count;
       follow_tail = state.mid_follow_tail;
       scroll_top = state.mid_scroll_top;
+      scan_summary_line = state.scan_summary_line;
     }
 
     int oc_wins = 0;
     int oc_resolved = 0;
+    int oc_roll_wins = 0;
+    int oc_roll_n = 0;
     int oc_pending = 0;
-    std::unordered_set<std::string> pending_ids;
     if (!outcome_stats_path.empty() || !outcome_pending_path.empty()) {
       if (!outcome_stats_path.empty()) {
         std::ifstream st(outcome_stats_path);
@@ -312,6 +356,14 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
             if (j.is_object()) {
               oc_wins = j.value("wins", 0);
               oc_resolved = j.value("resolved", 0);
+              if (j.contains("recent_win_flags") &&
+                  j["recent_win_flags"].is_array()) {
+                for (const auto& v : j["recent_win_flags"]) {
+                  if (!v.is_number()) continue;
+                  ++oc_roll_n;
+                  if (v.get<int>() != 0) ++oc_roll_wins;
+                }
+              }
             }
           } catch (...) {
           }
@@ -325,11 +377,6 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
             pt >> j;
             if (j.is_array()) {
               oc_pending = static_cast<int>(j.size());
-              for (const auto& item : j) {
-                if (!item.is_object()) continue;
-                const std::string mid = item.value("market_id", std::string{});
-                if (!mid.empty()) pending_ids.insert(mid);
-              }
             }
           } catch (...) {
           }
@@ -337,23 +384,19 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
       }
     }
 
-    int buys_raw = 0, holds = 0, skips = 0, buy_in_pending = 0;
+    int buys = 0, holds = 0, skips = 0;
     for (const auto& r : rows) {
       if (r.act == "BUY") {
-        ++buys_raw;
-        if (!pending_ids.empty() && pending_ids.count(r.market_id) != 0u) {
-          ++buy_in_pending;
-        }
+        ++buys;
       } else if (r.act == "HOLD") {
         ++holds;
       } else {
         ++skips;
       }
     }
-    const int buys_adj = buys_raw - buy_in_pending;
-    const int n_stats = buys_adj + holds + skips;
+    const int n_stats = buys + holds + skips;
     const double buy_r =
-        n_stats > 0 ? static_cast<double>(buys_adj) / static_cast<double>(n_stats)
+        n_stats > 0 ? static_cast<double>(buys) / static_cast<double>(n_stats)
                     : 0.0;
 
     double last_br = 10000.0;
@@ -399,50 +442,68 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
             : (llm_off ? text(llm_banner) | color(Color::Red)
                        : text(llm_banner) | color(rgb(120, 226, 168)));
 
-    Element outcome_line = text("");
-    Element outcome_hint = text("");
+    Element outcome_win_line = text("");
+    Element outcome_queue_line = text("");
     if (!outcome_stats_path.empty() || !outcome_pending_path.empty()) {
-      const double pct =
+      const double pct_all =
           oc_resolved > 0 ? (100.0 * static_cast<double>(oc_wins) /
                              static_cast<double>(oc_resolved))
                           : 0.0;
-      outcome_line =
-          text("BUY outcomes   " + std::to_string(oc_wins) + "/" +
-               std::to_string(oc_resolved) + " wins  " + fmt_double(pct, 1) +
-               "%  (" + std::to_string(oc_pending) +
-               " queued for resolution)") |
-          color(rgb(180, 200, 255));
-      outcome_hint =
-          text("queued = prior BUY signals still open on Polymarket; unrelated "
-               "to this poll's SKIP/BUY mix") |
-          dim;
+      const double pct_roll =
+          oc_roll_n > 0 ? (100.0 * static_cast<double>(oc_roll_wins) /
+                           static_cast<double>(oc_roll_n))
+                        : pct_all;
+      std::string win_txt;
+      if (oc_roll_n > 0) {
+        win_txt = "BUY outcomes  rolling " + fmt_double(pct_roll, 1) + "% (" +
+                  std::to_string(oc_roll_wins) + "/" + std::to_string(oc_roll_n) +
+                  ")";
+        if (oc_resolved > 0) {
+          win_txt += "  ·  all-time " + fmt_double(pct_all, 1) + "% (" +
+                     std::to_string(oc_wins) + "/" + std::to_string(oc_resolved) +
+                     ")";
+        }
+      } else if (oc_resolved > 0) {
+        win_txt = "BUY outcomes  " + fmt_double(pct_all, 1) + "%  (" +
+                  std::to_string(oc_wins) + "W / " + std::to_string(oc_resolved) +
+                  " resolved)";
+      }
+      if (!win_txt.empty()) {
+        outcome_win_line = text(win_txt) | color(rgb(180, 200, 255));
+      }
+      if (!outcome_pending_path.empty()) {
+        outcome_queue_line =
+            text("Resolution queue  " + std::to_string(oc_pending)) | dim;
+      }
     }
 
     std::string poll_line =
         "poll #" + std::to_string(poll_seq) + "  " +
         (last_poll_at ? fmt_ts(last_poll_at) : std::string("--")) + "  " +
         std::to_string(last_market_count) + " mkts";
+    Element scan_line_el = text("");
+    if (!scan_summary_line.empty()) {
+      scan_line_el =
+          text(scan_summary_line) | color(rgb(180, 220, 200));
+    }
     Element stats = vbox({
         llm_line,
         text(poll_line) | color(rgb(180, 180, 200)),
+        scan_line_el,
         text("rows (view)   " + std::to_string(n) +
              (n > 0 ? "  [" + std::to_string(st + 1) + "–" +
                           std::to_string(static_cast<int>(end)) + "]"
                     : "")) |
             color(rgb(63, 220, 238)),
-        text("BUY/HOLD/SKIP  " + std::to_string(buys_raw) + "/" +
-             std::to_string(holds) + "/" + std::to_string(skips) +
-             (buy_in_pending > 0
-                  ? "  (" + std::to_string(buy_in_pending) + " BUY in-progress)"
-                  : "")),
+        text("BUY/HOLD/SKIP  " + std::to_string(buys) + "/" +
+             std::to_string(holds) + "/" + std::to_string(skips)),
         text("BUY share      " + bar_meter(buy_r, 14) + "  " +
-             fmt_double(100.0 * buy_r, 1) +
-             "%  (excl. in-progress)") |
+             fmt_double(100.0 * buy_r, 1) + "%") |
             color(rgb(120, 226, 168)),
         text("bankroll       " + fmt_double(last_br, 2)) | color(rgb(120, 226, 168)),
         text("last EV        " + fmt_double(last_ev, 4)) | color(rgb(249, 214, 92)),
-        outcome_line,
-        outcome_hint,
+        outcome_win_line,
+        outcome_queue_line,
         separator(),
         text("poll " + std::to_string(poll_sec) +
              "s between full scans (.env POLL_INTERVAL_SEC)") |
@@ -467,7 +528,7 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
               tbl_cell("Roll", 10) | bold, text("Question") | flex | bold}));
     for (size_t i = start; i < end; ++i) {
       const auto& r = rows[i];
-      table_rows.push_back(hbox({
+      Element row_el = hbox({
           tbl_cell(r.t, 17),
           tbl_cell(r.act, 10),
           tbl_cell(r.price, 7),
@@ -475,8 +536,10 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
           tbl_cell(r.ev, 8),
           tbl_cell(r.ttl, 10),
           tbl_cell(r.roll, 10),
-          text(r.q) | flex,
-      }));
+          text(trunc_q(r.q, 64)) | flex,
+      });
+      row_el = row_el | color(semantic_act_color(r.act));
+      table_rows.push_back(std::move(row_el));
     }
     Element table_body = vbox(std::move(table_rows));
 
@@ -486,7 +549,8 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
     } else {
       for (size_t i = start; i < end; ++i) {
         const auto& r = rows[i];
-        llm_rows_el.push_back(llm_log_block(r.act, r.llm));
+        llm_rows_el.push_back(
+            llm_log_block(r.act, r.market_id, r.q, r.llm));
       }
     }
     Element llm_body = vbox(std::move(llm_rows_el));

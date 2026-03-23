@@ -11,6 +11,8 @@ Decision decide(double p, double price, double bankroll,
   const double win_payout = (1.0 - price) * (1.0 - cfg.fee_rate);
   const double loss_payout = price;
   const double ev = p * win_payout - (1.0 - p) * loss_payout;
+  if (cfg.min_edge > 0.0 && (p - price) < cfg.min_edge)
+    return Decision::skip_with_ev(ev);
   if (ev <= cfg.min_ev_threshold) return Decision::skip_with_ev(ev);
   const double b = win_payout / loss_payout;
   double f_kelly = clamp((p * b - (1.0 - p)) / b, 0.0, cfg.max_raw_kelly);

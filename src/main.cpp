@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sstream>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -34,19 +35,26 @@ namespace {
 std::atomic<bool> g_run{true};
 
 void trim_in_place(std::string& s) {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(0, 1);
+  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r'))
+    s.erase(0, 1);
   while (!s.empty() &&
          (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) {
     s.pop_back();
   }
 }
 
-/** Load `.env` from the current working directory (keys only if unset). */
+/** Load first `.env` found: cwd, then ../, ../../, … so `build/bot` still picks repo `.env`. */
 void load_dotenv_if_present() {
-  std::ifstream in(".env");
-  if (!in) return;
-  std::string line;
-  while (std::getline(in, line)) {
+  std::string prefix;
+  for (int depth = 0; depth < 12; ++depth) {
+    const std::string path = prefix + ".env";
+    std::ifstream in(path);
+    if (!in) {
+      prefix += "../";
+      continue;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
     trim_in_place(line);
     if (line.empty() || line[0] == '#') continue;
     if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
@@ -76,6 +84,8 @@ void load_dotenv_if_present() {
     if (setenv(key.c_str(), val.c_str(), 0) != 0) {
     }
 #endif
+    }
+    return;
   }
 }
 
@@ -159,6 +169,7 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
     if (tui) tui_clear_poll_error(tui);
 
     const bool show_rejected = env_bool("FILTER_SHOW_REJECTED", false);
+    const std::size_t n_gamma = markets.size();
     // Drop markets that fail question/TTL/price filters so they never appear in
     // the TUI or CSV (they were previously logged as SKIP "pre-filter").
     // Set FILTER_SHOW_REJECTED=1 to restore logging every fetched market.
@@ -173,7 +184,28 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
     }
     if (tui) tui_on_poll_started(tui, markets.size());
 
+    const bool skip_low_conf = env_bool("LLM_SKIP_LOW_CONFIDENCE", true);
+    const int scan_top_buys = env_int("SCAN_TOP_BUYS_PER_POLL", 0);
+    /** When false, BUY/SKIP can change after the full scan (not_top_ev); log once at end. */
+    const bool log_each_market_as_done = (scan_top_buys <= 0);
+    const double shrink_w = env_double("MODEL_SHRINK_TO_MARKET", 0.0);
+
+    struct Work {
+      MarketSnapshot market;
+      double price = 0.0;
+      double p = 0.0;
+      bool cache_hit = false;
+      bool filter_passed = false;
+      std::string llm_excerpt;
+      LlmConfidence conf = LlmConfidence::Unknown;
+      Decision decision{};
+      const char* skip_reason = nullptr;
+    };
+
     std::unordered_map<std::string, SpotPriceContext> binance_cache;
+    std::vector<Work> work;
+    work.reserve(markets.size());
+
     for (const auto& market : markets) {
       const double price = market.yes_price;
       const bool filter_passed = should_query_llm(market, filter, now);
@@ -191,6 +223,7 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       bool cache_hit = cached.has_value();
       double p = price;
       std::string llm_excerpt;
+      LlmConfidence conf = LlmConfidence::Unknown;
       if (cache_hit) {
         p = *cached;
         llm_excerpt = "(cached p)";
@@ -200,6 +233,7 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
         LlmEstimate est = llm->estimate_probability(market, now, spot);
         p = est.p;
         llm_excerpt = std::move(est.raw);
+        conf = est.confidence;
         if (llm_excerpt.empty()) llm_excerpt = "—";
         prob_cache.set(market.id, p);
       } else {
@@ -207,28 +241,109 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
         llm_excerpt = "— (no LLM)";
       }
 
+      if (shrink_w > 0.0) {
+        p = p * (1.0 - shrink_w) + price * shrink_w;
+        if (p < 0.0) p = 0.0;
+        if (p > 1.0) p = 1.0;
+      }
+
       Decision decision = decide(p, price, risk.get_bankroll(), strat);
       const char* skip_reason = nullptr;
+
+      if (skip_low_conf && !cache_hit && llm &&
+          conf == LlmConfidence::Low) {
+        decision = Decision::skip_with_ev(decision.ev);
+        skip_reason = "low_confidence";
+      }
+
       if (decision.action == Decision::Action::BUY && outcomes &&
           !outcomes->allows_buy()) {
         decision = Decision::skip_with_ev(decision.ev);
         skip_reason = "gate";
       }
 
-      logger.log(market, price, p, cache_hit, filter_passed, decision,
-                 risk.get_bankroll(), risk.get_loss_today_usd(), strat,
-                 signal_ttl_sec(market, decision), skip_reason);
-      tui_push_log(tui, market, price, p, cache_hit, filter_passed, decision,
-                   risk.get_bankroll(), risk.get_loss_today_usd(),
-                   signal_ttl_sec(market, decision), llm_excerpt,
-                   skip_reason ? std::string_view(skip_reason)
-                               : std::string_view());
+      work.push_back(Work{market, price, p, cache_hit, filter_passed,
+                          std::move(llm_excerpt), conf, decision, skip_reason});
+      if (log_each_market_as_done) {
+        const Work& w = work.back();
+        logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
+                   w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
+                   strat, signal_ttl_sec(w.market, w.decision), w.skip_reason);
+        tui_push_log(tui, w.market, w.price, w.p, w.cache_hit, w.filter_passed,
+                     w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
+                     signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
+                     w.skip_reason ? std::string_view(w.skip_reason)
+                                   : std::string_view());
+      }
+    }
 
-      if (decision.action != Decision::Action::BUY) continue;
-      if (outcomes) outcomes->record_buy(market, decision, price);
-      if (!risk.can_execute(market.id, decision)) continue;
-      if (!executor.execute(market.id, decision, price)) continue;
-      risk.record_trade(market.id, decision, 0.0);
+    if (scan_top_buys > 0 && !work.empty()) {
+      std::vector<std::size_t> buy_idx;
+      for (std::size_t i = 0; i < work.size(); ++i) {
+        if (work[i].decision.action == Decision::Action::BUY &&
+            work[i].skip_reason == nullptr)
+          buy_idx.push_back(i);
+      }
+      std::sort(buy_idx.begin(), buy_idx.end(),
+                [&](std::size_t a, std::size_t b) {
+                  return work[a].decision.ev > work[b].decision.ev;
+                });
+      for (std::size_t k = static_cast<std::size_t>(scan_top_buys);
+           k < buy_idx.size(); ++k) {
+        const std::size_t i = buy_idx[k];
+        work[i].decision = Decision::skip_with_ev(work[i].decision.ev);
+        work[i].skip_reason = "not_top_ev";
+      }
+    }
+
+    int n_buy = 0;
+    int n_low = 0;
+    int n_not_top = 0;
+    for (const auto& w : work) {
+      if (w.decision.action == Decision::Action::BUY &&
+          w.skip_reason == nullptr)
+        ++n_buy;
+      if (w.skip_reason && std::strcmp(w.skip_reason, "low_confidence") == 0)
+        ++n_low;
+      if (w.skip_reason && std::strcmp(w.skip_reason, "not_top_ev") == 0)
+        ++n_not_top;
+    }
+
+    {
+      std::ostringstream scan;
+      scan << "SCAN gamma=" << n_gamma << " after_filter=" << work.size()
+           << " buy=" << n_buy << " low_conf=" << n_low
+           << " not_top_ev=" << n_not_top
+           << "  (min_ev=" << strat.min_ev_threshold
+           << " kelly=" << strat.kelly_fraction << ")";
+      if (n_gamma > 0u && work.empty()) {
+        scan << "  [!] 0 markets passed FILTER_* — set FILTER_MIN_TTL_SEC=0 "
+                "and/or FILTER_MIN_VOLUME_USD=0, or FILTER_SHOW_REJECTED=1";
+      }
+      const std::string line = scan.str();
+      if (tui)
+        tui_set_scan_summary(tui, line);
+      else
+        std::cerr << line << "\n";
+    }
+
+    for (auto& w : work) {
+      if (!log_each_market_as_done) {
+        logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
+                   w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
+                   strat, signal_ttl_sec(w.market, w.decision), w.skip_reason);
+        tui_push_log(tui, w.market, w.price, w.p, w.cache_hit, w.filter_passed,
+                     w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
+                     signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
+                     w.skip_reason ? std::string_view(w.skip_reason)
+                                   : std::string_view());
+      }
+
+      if (w.decision.action != Decision::Action::BUY) continue;
+      if (outcomes) outcomes->record_buy(w.market, w.decision, w.price);
+      if (!risk.can_execute(w.market.id, w.decision)) continue;
+      if (!executor.execute(w.market.id, w.decision, w.price)) continue;
+      risk.record_trade(w.market.id, w.decision, 0.0);
     }
 
     for (int i = 0; i < poll_sec * 10 && run; ++i)
@@ -273,6 +388,7 @@ int main() {
   StrategyConfig strat;
   strat.kelly_fraction = env_double("STRATEGY_KELLY_FRACTION", strat.kelly_fraction);
   strat.min_ev_threshold = env_double("STRATEGY_MIN_EV", strat.min_ev_threshold);
+  strat.min_edge = env_double("STRATEGY_MIN_EDGE", strat.min_edge);
   strat.min_bet_size_usd = env_double("STRATEGY_MIN_BET_USD", strat.min_bet_size_usd);
   strat.max_bet_size_usd = env_double("STRATEGY_MAX_BET_USD", strat.max_bet_size_usd);
   strat.fee_rate = env_double("STRATEGY_FEE_RATE", strat.fee_rate);
@@ -306,34 +422,20 @@ int main() {
                       pm_limit, pm_pages);
 
   const bool use_llm = env_bool("USE_LLM", true);
-  const char* anthropic = std::getenv("ANTHROPIC_API_KEY");
-  const char* openai = std::getenv("OPENAI_API_KEY");
-  bool using_local_llm = false;
   std::unique_ptr<LLMClient> llm;
-  if (use_llm && anthropic && anthropic[0]) {
-    llm = std::make_unique<LLMClient>(
-        anthropic,
-        env_or("ANTHROPIC_API_URL", "https://api.anthropic.com/v1/messages"),
-        LlmProvider::Anthropic);
-  } else if (use_llm && env_bool("LOCAL_LLM", false)) {
+  if (use_llm && env_bool("LOCAL_LLM", false)) {
     const std::string local_llm_url =
         env_or("LOCAL_LLM_URL",
                "http://127.0.0.1:11434/v1/chat/completions");
     ensure_local_ollama_running(local_llm_url);
     llm = std::make_unique<LLMClient>(
-        env_or("LOCAL_LLM_API_KEY", ""), local_llm_url, LlmProvider::OpenAI,
+        env_or("LOCAL_LLM_API_KEY", ""), local_llm_url,
         env_or("LOCAL_LLM_MODEL", "llama3.2"));
-    using_local_llm = true;
-  } else if (use_llm && openai && openai[0]) {
-    llm = std::make_unique<LLMClient>(
-        openai,
-        env_or("OPENAI_API_URL", "https://api.openai.com/v1/chat/completions"),
-        LlmProvider::OpenAI);
   } else {
     if (use_llm) {
       std::cerr
-          << "No LLM configured (ANTHROPIC_API_KEY, OPENAI_API_KEY, or "
-             "LOCAL_LLM=1): using market price as p (no edge).\n";
+          << "No LLM configured (set LOCAL_LLM=1 with Ollama, or USE_LLM=0): "
+             "using market price as p (no edge).\n";
     } else {
       std::cerr << "USE_LLM=0: using market price as p (no edge).\n";
     }
@@ -386,12 +488,10 @@ int main() {
     tui.log_path = log_path;
     tui.poll_sec = poll_sec;
     if (llm) {
-      tui.llm_banner = using_local_llm ? "LLM: active (local)"
-                                       : "LLM: active (OpenAI or Anthropic)";
+      tui.llm_banner = "LLM: active (local)";
     } else if (use_llm) {
       tui.llm_banner =
-          "LLM: OFF — no API key in environment (see .env in cwd or run "
-          "scripts/run.sh)";
+          "LLM: OFF — set LOCAL_LLM=1 (Ollama) or USE_LLM=0 (see .env)";
     } else {
       tui.llm_banner = "LLM: disabled (USE_LLM=0)";
     }

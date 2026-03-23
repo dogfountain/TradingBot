@@ -26,7 +26,7 @@ Requires **libcurl**, **OpenSSL** (for Polymarket Builder HMAC signing), and a C
 The binary only reads **environment variables** (`std::getenv`); it does **not** parse `.env` by itself.
 
 1. Copy the template: `cp .env.example .env` (`.env` is gitignored).
-2. If `USE_LLM=1`, configure an LLM: **`LOCAL_LLM=1`** with a local OpenAI-compatible server (see below), or **`ANTHROPIC_API_KEY`**, or **`OPENAI_API_KEY`**.
+2. If `USE_LLM=1`, set **`LOCAL_LLM=1`** and run a local OpenAI-compatible server (Ollama default; see below).
 3. **`POLYMARKET_API_KEY`** is usually empty for the public Gamma markets URL; set it only if your HTTP gateway requires a bearer token.
 4. Optional: **`POLY_BUILDER_API_KEY`**, **`POLY_BUILDER_SECRET`**, **`POLY_BUILDER_PASSPHRASE`** from [Polymarket Builder keys](https://docs.polymarket.com/builders/api-keys) — enables HMAC signing headers on Polymarket HTTP calls.
 5. Run with env loaded: **`./scripts/run.sh`** (sources `.env` from the repo root, then runs `./bot`).
@@ -46,19 +46,17 @@ If you build with CMake into `build/`, run `BOT_BINARY=build/bot ./scripts/run.s
 | `POLY_BUILDER_API_KEY` / `POLY_BUILDER_SECRET` / `POLY_BUILDER_PASSPHRASE` | — | Builder credential triple; adds `POLY_BUILDER_*` HMAC headers (see [docs](https://docs.polymarket.com/builders/api-keys)) |
 | `POLYMARKET_USE_BUILDER_AUTH` | `1` | Set `0` to omit builder headers |
 | `USE_LLM` | `1` | Set `0` to skip LLM and use market price as `p` |
-| `LOCAL_LLM` | `0` | Set `1` to use a local OpenAI-compatible `/v1/chat/completions` endpoint (checked after Anthropic) |
+| `LOCAL_LLM` | `0` | Set `1` to use a local OpenAI-compatible `/v1/chat/completions` endpoint (e.g. Ollama) |
 | `LOCAL_LLM_URL` | `http://127.0.0.1:11434/v1/chat/completions` | Ollama-compatible URL; override for other servers |
 | `LOCAL_LLM_MODEL` | `llama3.2` | Model name sent in the JSON body (must exist in Ollama / your server) |
 | `LOCAL_LLM_API_KEY` | (empty) | Optional `Authorization: Bearer` for servers that require it |
 | `LOCAL_LLM_AUTO_START_OLLAMA` | `1` | When `LOCAL_LLM_URL` is `127.0.0.1:11434` or `localhost:11434`, probe Ollama and spawn `ollama serve` if down; set `0` to disable |
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | — | Cloud LLM credentials |
-| `ANTHROPIC_API_URL` / `OPENAI_API_URL` | vendor defaults | Full POST URL for messages/chat |
 | `PROB_CACHE_TTL_SEC` | `300` | Probability cache TTL |
 | `POLL_INTERVAL_SEC` | `60` | Loop sleep between scans |
 | `PAPER_TRADING` | `1` | `1` = log-only execution |
 | `LOG_CSV_PATH` | `bot_signals.csv` | Signal log |
 
-Strategy, filter, and risk knobs: `STRATEGY_*`, `FILTER_*`, `RISK_*` (see `src/main.cpp`).
+Strategy, filter, and risk knobs: `STRATEGY_*`, `FILTER_*`, `RISK_*` (see `src/main.cpp`). The bot follows an **EV + Kelly** path (`src/strategy.cpp`): expected value per dollar (with fees), fractional Kelly (default quarter Kelly via `STRATEGY_KELLY_FRACTION`), and optional **LLM confidence** gating (`CONFIDENCE:` in the prompt, `LLM_SKIP_LOW_CONFIDENCE`). Each poll prints a **SCAN** summary (TUI status line or stderr when headless): markets scored, final BUY count, skips for low confidence / EV ranking (`SCAN_TOP_BUYS_PER_POLL`). Optional `MODEL_SHRINK_TO_MARKET` blends the model’s \(p\) toward the market price (a simple shrinkage toward the “base rate” implied by the book).
 
 **Short-horizon / topic filters (optional)** — Polymarket’s feed is mixed (politics years out, crypto dailies, etc.). You can steer toward markets that resolve soon and match topics you care about:
 
@@ -87,15 +85,11 @@ pip install -r requirements-analytics.txt
 python scripts/analytics.py bot_signals.csv
 ```
 
-## Local LLM (no OpenAI API)
+## Local LLM (Ollama)
 
-The bot speaks **OpenAI-style** chat completions (`POST …/v1/chat/completions`). Easiest path: **[Ollama](https://ollama.com)** — install, run `ollama pull llama3.2` (or another tag matching `LOCAL_LLM_MODEL`). With the default **`LOCAL_LLM_URL`** (`127.0.0.1:11434`), the binary will **start `ollama serve` in the background** if the API is not already up (disable with `LOCAL_LLM_AUTO_START_OLLAMA=0`). Set **`LOCAL_LLM=1`** in `.env` and leave cloud API keys unset (or keep Anthropic if you use that branch first).
+The bot uses **OpenAI-style** chat completions (`POST …/v1/chat/completions`). Easiest path: **[Ollama](https://ollama.com)** — install, run `ollama pull llama3.2` (or another tag matching `LOCAL_LLM_MODEL`). With the default **`LOCAL_LLM_URL`** (`127.0.0.1:11434`), the binary will **start `ollama serve` in the background** if the API is not already up (disable with `LOCAL_LLM_AUTO_START_OLLAMA=0`). Set **`LOCAL_LLM=1`** in `.env`.
 
 Optional: run **`scripts/local_llm_server.py`** with `LOCAL_LLM_GGUF` pointing at a GGUF file to host a model in-process via `llama-cpp-python` (see `requirements-local-llm.txt`). Point `LOCAL_LLM_URL` at that server’s `/v1/chat/completions` URL.
-
-## Optional FastAPI LLM proxy
-
-For org gateways or Python-only signing, run `scripts/llm_proxy.py` (see file docstring) and point `OPENAI_API_URL` at the local `/v1/chat/completions` URL.
 
 ## Safety
 

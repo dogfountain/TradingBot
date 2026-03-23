@@ -6,21 +6,25 @@
 
 #include <ctime>
 #include <string>
+#include <string_view>
 
-enum class LlmProvider { Anthropic, OpenAI };
+/** How well-calibrated the model believes its P(YES) is (prompt asks for one word). */
+enum class LlmConfidence : std::uint8_t { Unknown, Low, Medium, High };
 
-/** Parsed YES probability and raw assistant text (e.g. Ollama reply). */
+/** Parsed YES probability, raw reply, and optional confidence. */
 struct LlmEstimate {
   double p = 0.0;
   std::string raw;
+  LlmConfidence confidence = LlmConfidence::Unknown;
 };
+
+LlmConfidence extract_confidence(std::string_view text);
 
 class LLMClient {
  public:
-  /** For OpenAI-compatible endpoints, `openai_model` is the JSON `model` field
-   *  (e.g. gpt-4o-mini or a local name like llama3.2). */
-  LLMClient(std::string api_key, std::string base_url, LlmProvider provider,
-            std::string openai_model = "gpt-4o-mini");
+  /** Local OpenAI-compatible chat completions (`POST …/v1/chat/completions`). */
+  LLMClient(std::string api_key, std::string chat_completions_url,
+            std::string model_id = "llama3.2");
 
   /** Uses full market snapshot + wall time (UTC) + optional Binance spot. */
   LlmEstimate estimate_probability(
@@ -30,8 +34,7 @@ class LLMClient {
  private:
   std::string api_key_;
   std::string base_url_;
-  LlmProvider provider_;
-  std::string openai_model_;
+  std::string model_id_;
   CurlHttpClient http_;
 };
 

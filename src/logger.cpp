@@ -29,7 +29,8 @@ CsvLogger::CsvLogger(std::string path) : out_(path, std::ios::app) {
   if (out_.tellp() == 0) {
     out_ << "timestamp,market_id,question,price,p,cache_hit,filter_passed,"
             "action,position_size,ev,kelly_fraction,log_return,bankroll,"
-            "loss_today,config_kelly,config_min_ev,config_fee_rate,ttl_sec\n";
+            "loss_today,config_kelly,config_min_ev,config_min_edge,config_fee_"
+            "rate,ttl_sec\n";
   }
 }
 
@@ -52,7 +53,7 @@ void CsvLogger::log(const MarketSnapshot& market, double price, double p,
        << act << ',' << decision.position_size_usd << ',' << decision.ev << ','
        << decision.kelly_fraction << ',' << decision.log_return << ','
        << bankroll << ',' << loss_today << ',' << strat.kelly_fraction << ','
-       << strat.min_ev_threshold << ',' << strat.fee_rate << ','
-       << ttl_sec << '\n';
+       << strat.min_ev_threshold << ',' << strat.min_edge << ','
+       << strat.fee_rate << ',' << ttl_sec << '\n';
   out_.flush();
 }

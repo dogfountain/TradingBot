@@ -9,7 +9,13 @@
 
 struct StrategyConfig {
   double kelly_fraction = 0.25;
-  double min_ev_threshold = 0.01;
+  /** Min EV per $1 staked after fees (e.g. 0.05 = 5% edge; article-style pickiness). */
+  double min_ev_threshold = 0.05;
+  /**
+   * If > 0, require (p - yes_price) >= this so the model is clearly above the
+   * market-implied YES prob (reduces marginal “barely positive EV” buys).
+   */
+  double min_edge = 0.02;
   double min_bet_size_usd = 1.0;
   double max_bet_size_usd = 1000.0;
   double fee_rate = 0.02;

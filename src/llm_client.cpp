@@ -110,6 +110,8 @@ std::string build_rich_prompt(const MarketSnapshot& m, std::time_t now_utc,
        "SENTIMENT: one word only — bullish, bearish, neutral, or mixed "
        "(your overall lean on whether YES is attractive relative to the "
        "current yes_price).\n\n"
+       "CONFIDENCE: one word only — high, medium, or low (how reliable your "
+       "P(YES) calibration is for this specific market).\n\n"
        "P(YES): Put a single decimal between 0 and 1 on this line after the "
        "colon, e.g. P(YES): 0.47\n"
        "The P(YES): line must be the last non-empty line of your reply.";
@@ -117,6 +119,54 @@ std::string build_rich_prompt(const MarketSnapshot& m, std::time_t now_utc,
 }
 
 }  // namespace
+
+LlmConfidence extract_confidence(std::string_view text) {
+  auto lower = [](unsigned char c) -> char {
+    if (c >= 'A' && c <= 'Z') return static_cast<char>(c - 'A' + 'a');
+    return static_cast<char>(c);
+  };
+  std::string_view rest = text;
+  while (!rest.empty()) {
+    std::size_t nl = rest.find('\n');
+    std::string_view line = nl == std::string_view::npos ? rest : rest.substr(0, nl);
+    while (!line.empty() && (line.front() == ' ' || line.front() == '\t'))
+      line.remove_prefix(1);
+    while (!line.empty() && (line.back() == ' ' || line.back() == '\t' ||
+                             line.back() == '\r'))
+      line.remove_suffix(1);
+    static constexpr std::string_view k = "confidence";
+    if (line.size() >= k.size()) {
+      bool match = true;
+      for (std::size_t i = 0; i < k.size(); ++i) {
+        if (lower(static_cast<unsigned char>(line[i])) != k[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match && line.size() > k.size()) {
+        std::size_t j = k.size();
+        while (j < line.size() && (line[j] == ' ' || line[j] == '\t')) ++j;
+        if (j < line.size() && line[j] == ':') {
+          ++j;
+          while (j < line.size() && (line[j] == ' ' || line[j] == '\t')) ++j;
+          std::string word;
+          while (j < line.size()) {
+            const char c = line[j];
+            if (c == ' ' || c == '\t') break;
+            word += lower(static_cast<unsigned char>(c));
+            ++j;
+          }
+          if (word == "high") return LlmConfidence::High;
+          if (word == "medium") return LlmConfidence::Medium;
+          if (word == "low") return LlmConfidence::Low;
+        }
+      }
+    }
+    if (nl == std::string_view::npos) break;
+    rest.remove_prefix(nl + 1);
+  }
+  return LlmConfidence::Unknown;
+}
 
 double extract_probability(const std::string& text, double fallback) {
   auto trim_sv = [](std::string_view s) -> std::string_view {
@@ -208,12 +258,11 @@ double extract_probability(const std::string& text, double fallback) {
   return fallback;
 }
 
-LLMClient::LLMClient(std::string api_key, std::string base_url,
-                     LlmProvider provider, std::string openai_model)
+LLMClient::LLMClient(std::string api_key, std::string chat_completions_url,
+                     std::string model_id)
     : api_key_(std::move(api_key)),
-      base_url_(std::move(base_url)),
-      provider_(provider),
-      openai_model_(std::move(openai_model)) {}
+      base_url_(std::move(chat_completions_url)),
+      model_id_(std::move(model_id)) {}
 
 LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
                                             std::time_t now_utc,
@@ -222,33 +271,10 @@ LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
   const double price = market.yes_price;
 
   try {
-    if (provider_ == LlmProvider::Anthropic) {
-      nlohmann::json messages = nlohmann::json::array();
-      messages.push_back(
-          nlohmann::json{{"role", "user"}, {"content", user}});
-      nlohmann::json body = {{"model", "claude-3-5-haiku-20241022"},
-                              {"max_tokens", 512},
-                              {"messages", messages}};
-      std::vector<std::pair<std::string, std::string>> headers = {
-          {"Content-Type", "application/json"},
-          {"x-api-key", api_key_},
-          {"anthropic-version", "2023-06-01"}};
-      const std::string res =
-          http_.post(base_url_, body.dump(), headers);
-      auto j = nlohmann::json::parse(res, nullptr, false);
-      if (!j.is_object()) return {price, ""};
-      if (!j.contains("content") || !j["content"].is_array() ||
-          j["content"].empty())
-        return {price, ""};
-      std::string content = j["content"][0].value("text", "");
-      content = trim_copy(std::move(content));
-      return {extract_probability(content, price), content};
-    }
-
     nlohmann::json oa_messages = nlohmann::json::array();
     oa_messages.push_back(
         nlohmann::json{{"role", "user"}, {"content", user}});
-    nlohmann::json body = {{"model", openai_model_},
+    nlohmann::json body = {{"model", model_id_},
                             {"max_tokens", 512},
                             {"messages", oa_messages}};
     std::vector<std::pair<std::string, std::string>> headers = {
@@ -260,13 +286,14 @@ LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
     auto j = nlohmann::json::parse(res, nullptr, false);
     if (!j.is_object() || !j.contains("choices") ||
         !j["choices"].is_array() || j["choices"].empty())
-      return {price, ""};
+      return {price, "", LlmConfidence::Unknown};
     const auto& ch = j["choices"][0];
     std::string content =
         ch.value("message", nlohmann::json::object()).value("content", "");
     content = trim_copy(std::move(content));
-    return {extract_probability(content, price), content};
+    return {extract_probability(content, price), content,
+            extract_confidence(content)};
   } catch (...) {
-    return {price, ""};
+    return {price, "", LlmConfidence::Unknown};
   }
 }

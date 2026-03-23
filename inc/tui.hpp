@@ -29,7 +29,7 @@ struct TuiShared {
   std::string outcome_stats_path;
   std::string outcome_pending_path;
   int poll_sec = 60;
-  /** Set before run_tui: whether OpenAI/Anthropic LLM is active. */
+  /** Set before run_tui: LLM status line (local Ollama vs off). */
   std::string llm_banner;
   /** Incremented each time markets are fetched (Status panel should move). */
   uint64_t poll_seq = 0;
@@ -44,6 +44,8 @@ struct TuiShared {
   bool mid_follow_tail = true;
   /** Last max visible rows (for PageUp/PageDown in event handler). */
   int mid_last_max_visible = 10;
+  /** One-line summary of the last completed poll (EV / ranking stats). */
+  std::string scan_summary_line;
 };
 
 void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
@@ -55,6 +57,7 @@ void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
 void tui_set_poll_error(TuiShared* tui, const std::string& err);
 void tui_clear_poll_error(TuiShared* tui);
 void tui_on_poll_started(TuiShared* tui, size_t market_count);
+void tui_set_scan_summary(TuiShared* tui, std::string line);
 
 void run_tui(TuiShared& state, std::atomic<bool>& g_run);
 
