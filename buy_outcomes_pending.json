@@ -1,45 +1,5 @@
 [
   {
-    "entry_yes_price": 0.505,
-    "expires_at": 1774284000,
-    "market_id": "1684002",
-    "question": "Bitcoin Up or Down - March 23, 12:35PM-12:40PM ET",
-    "signal_id": 24,
-    "signal_time": 1774283463
-  },
-  {
-    "entry_yes_price": 0.535,
-    "expires_at": 1774284000,
-    "market_id": "1684004",
-    "question": "Solana Up or Down - March 23, 12:35PM-12:40PM ET",
-    "signal_id": 25,
-    "signal_time": 1774283541
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774284000,
-    "market_id": "1684007",
-    "question": "BNB Up or Down - March 23, 12:35PM-12:40PM ET",
-    "signal_id": 26,
-    "signal_time": 1774283543
-  },
-  {
-    "entry_yes_price": 0.525,
-    "expires_at": 1774284000,
-    "market_id": "1684005",
-    "question": "Ethereum Up or Down - March 23, 12:35PM-12:40PM ET",
-    "signal_id": 27,
-    "signal_time": 1774283550
-  },
-  {
-    "entry_yes_price": 0.5,
-    "expires_at": 1774284000,
-    "market_id": "1684008",
-    "question": "Hyperliquid Up or Down - March 23, 12:35PM-12:40PM ET",
-    "signal_id": 32,
-    "signal_time": 1774283587
-  },
-  {
     "entry_yes_price": 0.5,
     "expires_at": 1774284300,
     "market_id": "1684031",
@@ -96,6 +56,14 @@
     "signal_time": 1774283944
   },
   {
+    "entry_yes_price": 0.52,
+    "expires_at": 1774284600,
+    "market_id": "1684053",
+    "question": "XRP Up or Down - March 23, 12:45PM-12:50PM ET",
+    "signal_id": 40,
+    "signal_time": 1774284018
+  },
+  {
     "entry_yes_price": 0.405,
     "expires_at": 1774206000,
     "market_id": "1544292",
@@ -110,5 +78,13 @@
     "question": "Spread: Clube Náutico Capibaribe (-2.5)",
     "signal_id": 20,
     "signal_time": 1774205634
+  },
+  {
+    "entry_yes_price": 0.515,
+    "expires_at": 1774284600,
+    "market_id": "1684052",
+    "question": "Ethereum Up or Down - March 23, 12:45PM-12:50PM ET",
+    "signal_id": 41,
+    "signal_time": 1774284281
   }
 ]
