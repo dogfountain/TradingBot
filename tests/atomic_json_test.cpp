@@ -1,9 +1,9 @@
 // Covers the Phase-2 durability contract:
-//   - write_json_atomic produces the target file
-//   - an orphan temp file from a crash is NOT visible as the target
-//   - load_json_safe on corrupt JSON preserves the prior file and writes a
-//     side-car instead of silently returning an empty doc
-//   - missing vs empty file are reported distinctly
+// - write_json_atomic produces the target file
+// - an orphan temp file from a crash is NOT visible as the target
+// - load_json_safe on corrupt JSON preserves the prior file and writes a
+// side-car instead of silently returning an empty doc
+// - missing vs empty file are reported distinctly
 
 #include "util/atomic_json.hpp"
 

@@ -54,7 +54,7 @@ def tail_csv_rows(
             size = f.tell()
             start = max(0, size - tail_bytes)
             f.seek(start)
-            # Drain in small chunks; a single giant read is fine too but the
+            # Drain in small chunks. a single giant read is fine too but the
             # chunked form makes the partial-line handling explicit.
             buf = bytearray()
             while True:
@@ -70,7 +70,7 @@ def tail_csv_rows(
                 if nl >= 0:
                     buf = buf[nl + 1 :]
             # Keep any partial trailing line in a buffer for the *next* call
-            # (stateless here — we just drop it since we're not streaming).
+            # (stateless here , we just drop it since we're not streaming).
             last_nl = buf.rfind(b"\n")
             if last_nl >= 0:
                 complete = buf[: last_nl + 1]
@@ -83,8 +83,8 @@ def tail_csv_rows(
     lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
         return [], "empty file"
-    # Chunk may start after the real header line; if the first line looks
-    # like data (no "timestamp" token), drop it — DictReader would treat it
+    # Chunk may start after the real header line. if the first line looks
+    # like data (no "timestamp" token), drop it , DictReader would treat it
     # as a malformed header.
     if "timestamp" not in lines[0].lower():
         lines = lines[1:]

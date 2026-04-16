@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -10,6 +12,7 @@
 #include <sstream>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
@@ -24,7 +27,7 @@ ftxui::ScreenInteractive* g_active_screen = nullptr;
 
 void tui_request_redraw() {
   if (!g_active_screen) return;
-  /** Worker thread updates TuiShared; FTXUI must be nudged to rerun the Renderer. */
+  /** Worker thread updates TuiShared. FTXUI must be nudged to rerun the Renderer. */
   g_active_screen->PostEvent(ftxui::Event::Custom);
   g_active_screen->RequestAnimationFrame();
 }
@@ -56,6 +59,38 @@ std::string fmt_double(double x, int nd) {
   return o.str();
 }
 
+/** Signed USD with a sign prefix: "+$0.87" / "-$1.20" / "$0.00". */
+std::string fmt_signed_usd(double x) {
+  if (!std::isfinite(x)) return "—";
+  std::ostringstream o;
+  o << std::fixed << std::setprecision(2);
+  if (x > 0.0)
+    o << "+$" << x;
+  else if (x < 0.0)
+    o << "-$" << -x;
+  else
+    o << "$0.00";
+  return o.str();
+}
+
+std::string fmt_usd(double x) {
+  if (!std::isfinite(x)) return "—";
+  std::ostringstream o;
+  o << std::fixed << std::setprecision(2) << "$" << x;
+  return o.str();
+}
+
+/** Seconds → compact age string (12s / 3m45s / 2h12m). */
+std::string fmt_age(std::int64_t secs) {
+  if (secs < 0) secs = 0;
+  if (secs < 60) return std::to_string(secs) + "s";
+  if (secs < 3600)
+    return std::to_string(secs / 60) + "m" + std::to_string(secs % 60) + "s";
+  const std::int64_t h = secs / 3600;
+  const std::int64_t m = (secs % 3600) / 60;
+  return std::to_string(h) + "h" + std::to_string(m) + "m";
+}
+
 /** Short win-rate string for the top bar (always visible). */
 std::string win_rate_compact(const BuyOutcomeHud& oc) {
   if (!oc.tracked) return "OFF (TRACK_BUY_OUTCOMES=0)";
@@ -69,7 +104,7 @@ std::string win_rate_compact(const BuyOutcomeHud& oc) {
   } else {
     o << "— (0 resolved)";
   }
-  o << "  ·  Q" << oc.pending;
+  o << "  ·  Q" << oc.pending << "  ·  PnL " << fmt_signed_usd(oc.total_pnl_usd);
   return o.str();
 }
 
@@ -105,16 +140,34 @@ ftxui::Color semantic_act_color(std::string_view act) {
   return rgb(200, 200, 210);
 }
 
+ftxui::Color pnl_color(double x) {
+  if (!std::isfinite(x) || x == 0.0) return rgb(190, 190, 200);
+  return x > 0.0 ? rgb(120, 226, 168) : rgb(255, 110, 110);
+}
+
+/** Apply OSC-8 hyperlink to an element when `url` is non-empty. Most modern
+ * terminals (iTerm2, kitty, recent macOS Terminal.app, WezTerm) render this
+ * as a click target. older terminals render the text unchanged. */
+ftxui::Element maybe_link(ftxui::Element e, const std::string& url) {
+  if (url.empty()) return e;
+  return e | ftxui::hyperlink(url);
+}
+
 ftxui::Element llm_log_block(std::string_view act, const std::string& market_id,
-                             const std::string& question, const std::string& llm) {
+                             const std::string& question, const std::string& llm,
+                             const std::string& url) {
   using namespace ftxui;
   const Color c = semantic_act_color(act);
   const Color market_c = rgb(125, 95, 255);
   const std::string prefix = std::string("[") + std::string(act) + "] ";
   const std::string cont_indent(prefix.size(), ' ');
   std::vector<Element> top;
-  if (!market_id.empty()) top.push_back(text(std::string("mkt ") + market_id) | color(market_c));
-  top.push_back(paragraph(question.empty() ? std::string("—") : question) | color(market_c));
+  if (!market_id.empty())
+    top.push_back(maybe_link(text(std::string("mkt ") + market_id), url) |
+                  color(market_c));
+  top.push_back(maybe_link(
+      paragraph(question.empty() ? std::string("—") : question), url) |
+                color(market_c));
   std::vector<Element> blocks;
   if (llm.empty()) {
     blocks.push_back(text(prefix + "—") | color(c));
@@ -135,7 +188,7 @@ ftxui::Element llm_log_block(std::string_view act, const std::string& market_id,
 
 ftxui::Color purple_ms() { return rgb(180, 130, 255); }
 
-/** Polymarket: Success 20ms (green / purple) or Failure (red), or — before first poll. */
+/** Polymarket: Success 20ms (green / purple) or Failure (red), or , before first poll. */
 ftxui::Element api_polymarket_row(bool got, bool ok, int ms) {
   using namespace ftxui;
   auto label = text("Polymarket: ") | dim;
@@ -146,7 +199,7 @@ ftxui::Element api_polymarket_row(bool got, bool ok, int ms) {
   return hbox({label, text("Failure") | color(Color::Red)});
 }
 
-/** Binance: off / — / Success Nms / Failure */
+/** Binance: off / , / Success Nms / Failure */
 ftxui::Element api_binance_row(bool cfg_on, bool got, bool ok, int ms) {
   using namespace ftxui;
   auto label = text("Binance: ") | dim;
@@ -199,6 +252,27 @@ void push_trim(std::vector<T>& v, size_t cap, T x) {
   if (v.size() > cap) v.erase(v.begin(), v.begin() + (v.size() - cap));
 }
 
+/** label · ......... · value (label dim, value coloured). One stat row. */
+ftxui::Element stat_row(const std::string& label, const std::string& value,
+                        ftxui::Color value_color) {
+  using namespace ftxui;
+  return hbox({
+      text(label) | color(rgb(170, 170, 195)),
+      filler(),
+      text(value) | color(value_color),
+  });
+}
+
+ftxui::Element section_header(const std::string& s) {
+  using namespace ftxui;
+  return text(s) | bold | color(rgb(125, 95, 255));
+}
+
+ftxui::Element divider_line() {
+  using namespace ftxui;
+  return separator() | color(rgb(40, 50, 70));
+}
+
 }  // namespace
 
 void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
@@ -211,6 +285,7 @@ void tui_push_log(TuiShared* tui, const MarketSnapshot& market, double price,
   else if (skip_reason == "gate") act = "SKIP_GATE";
   TuiUiRow row;
   row.market_id = market.id;
+  row.url = polymarket_url(market);
   row.t = fmt_ts(decision.timestamp);
   row.act = act;
   row.price = fmt_double(price, 3);
@@ -275,6 +350,24 @@ void tui_set_buy_outcomes(TuiShared* tui, BuyOutcomeHud hud) {
   if (!tui) return;
   std::lock_guard<std::mutex> lock(tui->mu);
   tui->buy_outcomes = std::move(hud);
+}
+
+void tui_set_pending_rows(TuiShared* tui, std::vector<TuiPendingRow> rows) {
+  if (!tui) return;
+  std::lock_guard<std::mutex> lock(tui->mu);
+  tui->pending_rows = std::move(rows);
+}
+
+void tui_set_risk(TuiShared* tui, RiskHud risk) {
+  if (!tui) return;
+  std::lock_guard<std::mutex> lock(tui->mu);
+  tui->risk = std::move(risk);
+}
+
+void tui_set_session(TuiShared* tui, SessionHud session) {
+  if (!tui) return;
+  std::lock_guard<std::mutex> lock(tui->mu);
+  tui->session = std::move(session);
 }
 
 void tui_set_polymarket_ping(TuiShared* tui, bool ok, int latency_ms) {
@@ -355,6 +448,9 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
     std::string poll_err, log_path;
     std::string llm_banner, scan_summary_line;
     BuyOutcomeHud oc{};
+    RiskHud rk{};
+    SessionHud ses{};
+    std::vector<TuiPendingRow> pending_rows;
     bool poll_ok = true, follow_tail = true;
     int poll_sec = 10, scroll_top = 0;
     uint64_t poll_seq = 0;
@@ -383,6 +479,9 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
       scroll_top = state.mid_scroll_top;
       scan_summary_line = state.scan_summary_line;
       oc = state.buy_outcomes;
+      rk = state.risk;
+      ses = state.session;
+      pending_rows = state.pending_rows;
       api_poly_got = state.api_polymarket_got;
       api_poly_ok = state.api_polymarket_ok;
       api_poly_ms = state.api_polymarket_ms;
@@ -408,19 +507,16 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
     const int n = static_cast<int>(rows.size());
     const int term_h = screen.dimy();
     const int term_w = screen.dimx();
-    /** Main strip: one height for all columns so borders align (top bar 3 lines + footer 1). */
     constexpr int kTopBarLines = 3;
     constexpr int kFooterLines = 1;
     const int h_main = std::max(8, term_h - kTopBarLines - kFooterLines);
-    /** Right spark column; main column = rest (stats strip + signals + detail — no skinny sidebar). */
-    const int w_spark =
-        std::clamp(term_w * 15 / 100, 22, std::max(22, term_w / 3));
-    const int mid_text_w = std::max(48, term_w - w_spark - 6);
-    /** Reserve vertical space for summary strip so table/detail stay usable. */
-    constexpr int kStatsStripLines = 10;
-    const int h_for_tables = std::max(6, h_main - kStatsStripLines);
-    const int pane_h0 = std::max(4, h_for_tables / 2);
-    const int pane_h1 = std::max(4, h_for_tables - pane_h0);
+    /** Right column hosts Stats + Pending + API panels. Wide enough to read
+ * USD values without truncation, but never more than ~45% of the term. */
+    const int w_right = std::clamp(term_w * 30 / 100, 36, std::max(36, term_w * 45 / 100));
+    const int mid_text_w = std::max(48, term_w - w_right - 4);
+    /** Recent signals + Detail LLM split the left column 50/50. */
+    const int pane_h0 = std::max(4, h_main / 2);
+    const int pane_h1 = std::max(4, h_main - pane_h0);
     const int max_visible =
         std::max(2, std::min(pane_h0, pane_h1) - 4);  // leave room for window chrome
     const int max_start = std::max(0, n - max_visible);
@@ -439,68 +535,170 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
         (last_poll_at ? fmt_ts(last_poll_at) : std::string("--")) + "  " +
         std::to_string(last_market_count) + " mkts";
 
-    std::string outcome_line;
-    std::string outcome_exec_line;
+    /* ─────────────────────────── Stats panel ───────────────────────────── */
+    std::vector<Element> stats;
+    stats.push_back(section_header("Session"));
+    stats.push_back(stat_row("polls", std::to_string(ses.polls), rgb(190, 220, 255)));
+    {
+      std::ostringstream sb;
+      sb << ses.signals_buy << " / " << ses.signals_skip;
+      stats.push_back(stat_row("signals B/S", sb.str(), rgb(220, 220, 235)));
+    }
+    {
+      std::ostringstream se;
+      se << ses.executed << "  (last poll " << ses.last_poll_executed << "/"
+         << ses.last_poll_buy_attempted << ")";
+      stats.push_back(
+          stat_row("executed", se.str(),
+                   ses.executed > 0 ? rgb(120, 226, 168) : rgb(190, 190, 200)));
+    }
+    if (ses.risk_blocked > 0 || ses.exec_failed > 0) {
+      std::ostringstream sr;
+      sr << ses.risk_blocked << " risk · " << ses.exec_failed << " exec";
+      stats.push_back(stat_row("blocked", sr.str(), rgb(255, 180, 120)));
+    }
+    stats.push_back(divider_line());
+    stats.push_back(section_header("Risk"));
+    if (rk.present) {
+      stats.push_back(stat_row("open positions", std::to_string(rk.open_positions),
+                               rk.open_positions > 0 ? rgb(120, 226, 168)
+                                                     : rgb(190, 190, 200)));
+      {
+        std::ostringstream sb;
+        sb << rk.trades_today << " / " << rk.max_daily_trades;
+        const auto col =
+            rk.max_daily_trades > 0 &&
+                    rk.trades_today >= rk.max_daily_trades
+                ? rgb(255, 110, 110)
+                : rgb(220, 220, 235);
+        stats.push_back(stat_row("trades today", sb.str(), col));
+      }
+      stats.push_back(stat_row("net PnL today",
+                               fmt_signed_usd(rk.net_pnl_today_usd),
+                               pnl_color(rk.net_pnl_today_usd)));
+      {
+        std::ostringstream sd;
+        sd << fmt_usd(rk.max_daily_net_loss_usd);
+        stats.push_back(stat_row("daily loss cap", sd.str(), rgb(170, 170, 195)));
+      }
+      stats.push_back(stat_row("max bet / mkt",
+                               fmt_usd(rk.max_exposure_per_market_usd),
+                               rgb(170, 170, 195)));
+    } else {
+      stats.push_back(text("(risk engine not wired)") | dim);
+    }
+    stats.push_back(divider_line());
+    stats.push_back(section_header("Outcomes"));
     if (oc.tracked) {
-      std::ostringstream ow;
-      ow << "Win rate (all-time): ";
+      stats.push_back(stat_row("resolved", std::to_string(oc.resolved),
+                               rgb(220, 220, 235)));
+      stats.push_back(stat_row("wins / losses",
+                               std::to_string(oc.wins) + " / " +
+                                   std::to_string(oc.resolved - oc.wins),
+                               rgb(220, 220, 235)));
       if (oc.resolved > 0) {
-        const double pct_all = 100.0 * static_cast<double>(oc.wins) /
-                               static_cast<double>(oc.resolved);
-        ow << fmt_double(pct_all, 1) << "%  (" << oc.wins << " wins / "
-           << oc.resolved << " resolved)";
+        const double pct = 100.0 * static_cast<double>(oc.wins) /
+                           static_cast<double>(oc.resolved);
+        stats.push_back(
+            stat_row("win rate", fmt_double(pct, 1) + "%",
+                     pct >= 50.0 ? rgb(120, 226, 168) : rgb(255, 180, 120)));
       } else {
-        ow << "—  (no resolved markets yet)";
+        stats.push_back(stat_row("win rate", "—", rgb(170, 170, 195)));
       }
       if (oc.recent_n > 0) {
-        const double pct_r =
+        const double pct =
             100.0 * static_cast<double>(oc.recent_wins) /
             static_cast<double>(oc.recent_n);
-        ow << "  ·  Win rate (rolling, last " << oc.recent_n << "): "
-           << fmt_double(pct_r, 1) << "%";
+        stats.push_back(stat_row(
+            "rolling (" + std::to_string(oc.recent_n) + ")",
+            fmt_double(pct, 1) + "%",
+            pct >= 50.0 ? rgb(120, 226, 168) : rgb(255, 180, 120)));
       }
-      ow << "  ·  Pending queue: " << oc.pending;
-      outcome_line = ow.str();
-      outcome_exec_line = oc.exec_line;
+      stats.push_back(stat_row("pending queue", std::to_string(oc.pending),
+                               oc.pending > 0 ? rgb(180, 200, 255)
+                                              : rgb(170, 170, 195)));
+      stats.push_back(stat_row("all-time PnL",
+                               fmt_signed_usd(oc.total_pnl_usd),
+                               pnl_color(oc.total_pnl_usd)));
+      if (oc.last_resolved_at > 0 && !oc.last_question.empty()) {
+        const std::int64_t age =
+            static_cast<std::int64_t>(std::time(nullptr)) - oc.last_resolved_at;
+        std::ostringstream s;
+        s << (oc.last_won ? "WIN  " : "LOSS ") << fmt_signed_usd(oc.last_pnl_usd)
+          << "  ·  " << fmt_age(age) << " ago";
+        stats.push_back(text(s.str()) | color(pnl_color(oc.last_pnl_usd)));
+        stats.push_back(text(trunc_q(oc.last_question,
+                                     static_cast<size_t>(w_right - 4))) |
+                        dim);
+      }
     } else {
-      outcome_line =
-          "Win rate: not tracked — set TRACK_BUY_OUTCOMES=1 (or outcomes disabled)";
+      stats.push_back(text("OFF (TRACK_BUY_OUTCOMES=0)") | dim);
     }
+    Element stats_panel = window(text(" Stats ") | bold | color(rgb(38, 201, 255)),
+                                 vbox(std::move(stats)));
 
-    const std::string line_llm_poll =
-        (llm_banner.empty() ? std::string("—") : std::string(llm_banner)) + "  ·  " +
-        poll_line;
-    const std::string line_rows =
-        "rows (view) " + std::to_string(n) +
-        (n > 0 ? "  [" + std::to_string(st + 1) + "–" +
-                       std::to_string(static_cast<int>(end)) + "]"
-               : "") +
-        "  ·  B/S " + std::to_string(buys) + "/" + std::to_string(skips) +
-        "  ·  EV " + fmt_double(last_ev, 4);
+    /* ─────────────────────────── Pending panel ─────────────────────────── */
+    std::vector<Element> pend;
+    if (!oc.tracked) {
+      pend.push_back(text("(outcome tracking off)") | dim);
+    } else if (pending_rows.empty()) {
+      pend.push_back(text("(empty — no open BUYs)") | dim);
+      pend.push_back(text("Pending only fills when a BUY") | dim);
+      pend.push_back(text("clears RISK_* + dedup checks.") | dim);
+    } else {
+      const std::int64_t now64 = static_cast<std::int64_t>(std::time(nullptr));
+      for (const auto& p : pending_rows) {
+        const std::int64_t ttl = p.expires_at > 0 ? p.expires_at - now64 : -1;
+        const std::int64_t age = now64 - p.signal_time;
+        std::ostringstream head;
+        head << "★ ";
+        if (ttl >= 0)
+          head << "ttl " << fmt_age(ttl);
+        else
+          head << "age " << fmt_age(age);
+        head << "  " << fmt_usd(p.entry_stake_usd) << " @ "
+             << fmt_double(p.entry_yes_price, 3);
+        pend.push_back(maybe_link(text(head.str()), p.url) |
+                       color(rgb(180, 200, 255)));
+        pend.push_back(
+            maybe_link(
+                text(trunc_q(p.question, static_cast<size_t>(w_right - 4))),
+                p.url) |
+            dim);
+      }
+    }
+    Element pending_panel =
+        window(text(" Pending ") | bold | color(rgb(125, 95, 255)),
+               vbox(std::move(pend)));
 
-    Element stats_strip = vbox({
-        text(trunc_q(line_llm_poll, static_cast<size_t>(mid_text_w))) |
-            color(llm_off ? Color::Red : rgb(120, 226, 168)),
-        scan_summary_line.empty()
-            ? text("")
-            : text(trunc_q(std::string(scan_summary_line),
-                           static_cast<size_t>(mid_text_w))) |
-                  color(rgb(180, 220, 200)),
-        text(trunc_q(line_rows, static_cast<size_t>(mid_text_w))) |
-            color(rgb(63, 220, 238)),
-        text(trunc_q(outcome_line, static_cast<size_t>(mid_text_w))) |
-            color(oc.tracked ? rgb(180, 200, 255) : Color::GrayDark),
-        outcome_exec_line.empty()
-            ? text("")
-            : text(trunc_q(outcome_exec_line, static_cast<size_t>(mid_text_w))) |
-                  color(rgb(255, 200, 120)),
-    });
-    if (!poll_ok && !poll_err.empty())
-      stats_strip = vbox({stats_strip, text(trunc_q(std::string("fetch: ") + poll_err,
-                                                    static_cast<size_t>(mid_text_w))) |
-                                     color(Color::Red)});
-    stats_strip = stats_strip | bgcolor(rgb(13, 16, 22));
+    /* ─────────────────────────── API panel ─────────────────────────────── */
+    std::vector<Element> api_rows;
+    api_rows.push_back(api_polymarket_row(api_poly_got, api_poly_ok, api_poly_ms));
+    api_rows.push_back(api_binance_row(api_bin_cfg, api_bin_got, api_bin_ok, api_bin_ms));
+    api_rows.push_back(separator() | dim);
+    api_rows.push_back(api_poll_timer_row(poll_in_sleep, next_poll_dl,
+                                          poll_work_started, poll_work_start,
+                                          poll_sec));
+    if (!scan_summary_line.empty()) {
+      api_rows.push_back(separator() | dim);
+      api_rows.push_back(paragraph(scan_summary_line) | color(rgb(180, 220, 200)));
+    }
+    if (!poll_ok && !poll_err.empty()) {
+      api_rows.push_back(separator() | dim);
+      api_rows.push_back(paragraph(std::string("fetch: ") + poll_err) |
+                         color(Color::Red));
+    }
+    Element api_panel = window(text(" API ") | bold | color(rgb(38, 201, 255)),
+                               vbox(std::move(api_rows)));
 
+    Element right = vbox({
+                        stats_panel | size(HEIGHT, GREATER_THAN, 16),
+                        pending_panel | flex,
+                        api_panel | size(HEIGHT, GREATER_THAN, 7),
+                    }) |
+                    size(WIDTH, EQUAL, w_right) | size(HEIGHT, EQUAL, h_main);
+
+    /* ─────────────────────── Recent + LLM panes ────────────────────────── */
     std::vector<Element> table_rows, llm_rows_el;
     table_rows.push_back(
         hbox({tbl_cell("Time", 17) | bold, tbl_cell("Act", 10) | bold,
@@ -515,26 +713,16 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
         table_rows.push_back(
             hbox({tbl_cell(r.t, 17), tbl_cell(r.act, 10), tbl_cell(r.price, 7),
                   tbl_cell(r.p, 7), tbl_cell(r.ev, 8), tbl_cell(r.ttl, 10),
-                  text(trunc_q(r.q, 64)) | flex}) |
+                  maybe_link(text(trunc_q(r.q, 64)), r.url) | flex}) |
             color(semantic_act_color(r.act)));
-        llm_rows_el.push_back(llm_log_block(r.act, r.market_id, r.q, r.llm));
+        llm_rows_el.push_back(
+            llm_log_block(r.act, r.market_id, r.q, r.llm, r.url));
       }
     }
     Element table_body = vbox(std::move(table_rows));
     Element llm_body = vbox(std::move(llm_rows_el));
 
-    Element api_panel = vbox({
-        api_polymarket_row(api_poly_got, api_poly_ok, api_poly_ms),
-        api_binance_row(api_bin_cfg, api_bin_got, api_bin_ok, api_bin_ms),
-        separator() | dim,
-        api_poll_timer_row(poll_in_sleep, next_poll_dl, poll_work_started,
-                           poll_work_start, poll_sec),
-        filler(),
-    });
-
     Element mid = vbox({
-        stats_strip,
-        separator() | dim,
         window(text(" Recent signals ") | bold | color(rgb(125, 95, 255)),
                yframe(table_body) | reflect(box_signals)) |
             size(HEIGHT, EQUAL, pane_h0) | flex,
@@ -542,33 +730,43 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
                yframe(llm_body) | reflect(box_llm)) |
             size(HEIGHT, EQUAL, pane_h1) | flex,
     }) | flex | size(HEIGHT, EQUAL, h_main);
-    Element right =
-        window(text(" API ") | bold | color(rgb(38, 201, 255)), api_panel) |
-        size(WIDTH, EQUAL, w_spark) | size(HEIGHT, EQUAL, h_main);
 
     const std::string wr_top = win_rate_compact(oc);
     const size_t wr_max = static_cast<size_t>(std::max(24, term_w / 2));
+    const std::string row_count_line =
+        "rows " + std::to_string(n) +
+        (n > 0 ? "  [" + std::to_string(st + 1) + "–" +
+                       std::to_string(static_cast<int>(end)) + "]"
+               : "") +
+        "  ·  B/S " + std::to_string(buys) + "/" + std::to_string(skips) +
+        "  ·  EV " + fmt_double(last_ev, 4);
     Element top_bar =
         vbox({
             hbox({text(" ● TradingBot ") | bold | color(rgb(38, 201, 255)),
-                  text(" terminal monitor ") | dim, filler(), text(" clock ") | dim,
+                  text(" terminal monitor ") | dim,
+                  text(trunc_q(llm_banner, static_cast<size_t>(mid_text_w))) |
+                      color(llm_off ? Color::Red : rgb(120, 226, 168)),
+                  filler(), text(" clock ") | dim,
                   text(fmt_now_local()) | color(rgb(139, 213, 255)),
                   text("  q quit ") | dim}) |
                 bgcolor(rgb(13, 17, 24)),
-            text(std::string(std::max(1, term_w), '=')) | dim | color(rgb(26, 106, 138)),
+            text(std::string(std::max(1, term_w), '=')) | dim |
+                color(rgb(26, 106, 138)),
             hbox({text(" log ") | dim, text(log_path) | color(rgb(139, 213, 255)),
-                  filler(),
-                  text("Win rate ") | bold | color(rgb(200, 200, 200)),
+                  text("  ·  ") | dim,
+                  text(poll_line) | color(rgb(63, 220, 238)),
+                  text("  ·  ") | dim,
+                  text(row_count_line) | color(rgb(190, 190, 220)), filler(),
+                  text("Win ") | bold | color(rgb(200, 200, 200)),
                   text(trunc_q(wr_top, wr_max)) | color(rgb(255, 220, 130)),
-                  filler(), text(" poll ") | dim,
+                  text(" poll ") | dim,
                   text(std::to_string(poll_sec) + "s") | dim}),
         }) |
         bgcolor(rgb(10, 13, 18));
 
     return vbox({top_bar, hbox({mid | flex, right}) | flex,
                  hbox({filler(),
-                       text(" scroll: PgUp/PgDn or wheel (trackpad may need iTerm2) · q quit ") |
-                           dim,
+                       text(" PgUp/PgDn / wheel scroll · q quit ") | dim,
                        filler()}) |
                      bgcolor(rgb(13, 17, 24))}) |
            bgcolor(rgb(15, 17, 21));
@@ -592,9 +790,9 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
       const auto& m = e.mouse();
       if (m.button != Mouse::WheelUp && m.button != Mouse::WheelDown) return false;
       const int dimy = screen.dimy(), dimx = screen.dimx();
-      const int w_spark_e =
-          std::clamp(dimx * 15 / 100, 22, std::max(22, dimx / 3));
-      const int mid_right = dimx - w_spark_e;
+      const int w_right_e =
+          std::clamp(dimx * 30 / 100, 36, std::max(36, dimx * 45 / 100));
+      const int mid_right = dimx - w_right_e;
       const bool in_mid =
           m.x >= 0 && m.x < mid_right && m.y >= 2 && m.y < dimy - 1;
       if (!(box_signals.Contain(m.x, m.y) || box_llm.Contain(m.x, m.y) || in_mid))
@@ -633,7 +831,7 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
   });
 
   // RAII guard: even if Loop throws, we must clear g_active_screen, flip
-  // g_run, and join the tick thread — otherwise the signal handler still
+  // g_run, and join the tick thread , otherwise the signal handler still
   // holds a stale pointer and the tick thread writes to a dangling screen.
   struct Cleanup {
     std::atomic<bool>* run;

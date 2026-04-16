@@ -11,15 +11,26 @@ struct MarketSnapshot {
   std::time_t expires_at = 0;
   double volume = 0.0;
   double open_interest = 0.0;
+  // Polymarket frontend slugs from the Gamma payload. The event slug is the
+  // canonical URL segment (https://polymarket.com/event/<event_slug>). the
+  // market slug is sometimes appended for sub-markets within an event.
+  // Either may be empty if the API didn't return one.
+  std::string slug;
+  std::string event_slug;
 
   // Market-implied YES probability, before any fee adjustment.
   double implied_probability() const { return yes_price; }
 };
 
+// Build the canonical Polymarket URL for a market. Returns "" when no slug
+// is available. the caller should suppress the link in that case rather than
+// produce a broken URL.
+std::string polymarket_url(const MarketSnapshot& m);
+
 struct Decision {
   enum class Action { BUY, SKIP };
 
-  // Why a decision ended the way it did. BUY uses `Ok`; every SKIP path
+  // Why a decision ended the way it did. BUY uses `Ok`. every SKIP path
   // records a concrete reason so the TUI and log can aggregate skip causes.
   enum class Reason {
     Ok,

@@ -6,10 +6,10 @@ namespace bot::app {
 
 /**
  * Install SIGINT/SIGTERM handlers. On signal:
- *   - sets `should_run` to false (AS-safe atomic store),
- *   - writes one byte to a self-pipe (AS-safe) so a run loop can poll for
- *     shutdown without racing unsafe work (e.g. freeing the TUI) in the
- *     handler itself.
+ * - sets `should_run` to false (AS-safe atomic store),
+ * - writes one byte to a self-pipe (AS-safe) so a run loop can poll for
+ * shutdown without racing unsafe work (e.g. freeing the TUI) in the
+ * handler itself.
  *
  * The previous implementation called directly into TUI code from the
  * handler, which is undefined behaviour for anything non-async-signal-safe.

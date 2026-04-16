@@ -1,5 +1,5 @@
 # Convenience build when CMake is unavailable: `make`.
-# The primary build system is CMake (see CMakeLists.txt); keep source lists
+# The primary build system is CMake (see CMakeLists.txt). keep source lists
 # compatible by globbing src/*.cpp and swapping tui.cpp <-> tui_stub.cpp here.
 CXX ?= clang++
 OPENSSL_PREFIX ?= $(shell brew --prefix openssl@3 2>/dev/null)
@@ -12,7 +12,7 @@ else
 LDFLAGS ?= $(shell curl-config --libs 2>/dev/null || echo -lcurl) -lcrypto
 endif
 
-# Makefile build: no FTXUI; compile tui_stub instead of tui.cpp (CMake has full UI).
+# Makefile build: no FTXUI. compile tui_stub instead of tui.cpp (CMake has full UI).
 SRCS := $(filter-out src/tui.cpp,$(shell find src -type f -name '*.cpp'))
 
 bot: $(SRCS)

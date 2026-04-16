@@ -1,9 +1,9 @@
 // Phase-1 tests for RiskEngine. Covers:
-//   - net-PnL (signed) daily accounting, wins offset losses
-//   - config validation throws invalid_argument
-//   - duplicate-market, max-exposure, trade-count guards
-//   - UTC daily rollover
-//   - rolling-24h opt-in mode
+// - net-PnL (signed) daily accounting, wins offset losses
+// - config validation throws invalid_argument
+// - duplicate-market, max-exposure, trade-count guards
+// - UTC daily rollover
+// - rolling-24h opt-in mode
 
 #include "risk_engine.hpp"
 #include "types.hpp"
@@ -119,4 +119,26 @@ TEST(Risk, PositiveNetPnLNeverBlocks) {
   r.record_trade("m1", make_buy(100.0), 0.0);
   r.record_settlement("m1", 500.0);
   EXPECT_TRUE(r.can_execute("m2", make_buy(100.0)));
+}
+
+TEST(Risk, SnapshotAccessorsReflectState) {
+  RiskConfig c = default_cfg();
+  c.max_daily_trades = 5;
+  c.max_exposure_per_market_usd = 750.0;
+  c.max_daily_net_loss_usd = 123.0;
+  RiskEngine r(c);
+  EXPECT_EQ(r.get_open_position_count(), 0u);
+  EXPECT_EQ(r.get_trades_today(), 0);
+  EXPECT_EQ(r.get_max_daily_trades(), 5);
+  EXPECT_DOUBLE_EQ(r.get_max_exposure_per_market_usd(), 750.0);
+  EXPECT_DOUBLE_EQ(r.get_max_daily_net_loss_usd(), 123.0);
+
+  r.record_trade("m1", make_buy(100.0), 0.0);
+  r.record_trade("m2", make_buy(100.0), 0.0);
+  EXPECT_EQ(r.get_open_position_count(), 2u);
+  EXPECT_EQ(r.get_trades_today(), 2);
+
+  r.record_settlement("m1", 5.0);
+  EXPECT_EQ(r.get_open_position_count(), 1u);
+  EXPECT_EQ(r.get_trades_today(), 2);
 }

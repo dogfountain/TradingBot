@@ -84,6 +84,33 @@ double parse_double_field(const nlohmann::json& j,
   return dflt;
 }
 
+// Pull the first non-empty string field present in `keys`. Tolerates the API
+// returning a number or null in unexpected places.
+std::string first_string_field(const nlohmann::json& j,
+                               const std::vector<const char*>& keys) {
+  for (const char* k : keys) {
+    if (!j.contains(k)) continue;
+    const auto& v = j[k];
+    if (v.is_string()) {
+      auto s = v.get<std::string>();
+      if (!s.empty()) return s;
+    }
+  }
+  return {};
+}
+
+// Pick the parent event's slug from `events[0].slug` when present. The Gamma
+// /markets payload nests events as either an inline array of objects or an
+// array of ids. we only use it when the entry is an object with a slug.
+std::string event_slug_from_market(const nlohmann::json& m) {
+  if (!m.contains("events")) return {};
+  const auto& evs = m["events"];
+  if (!evs.is_array() || evs.empty()) return {};
+  const auto& first = evs[0];
+  if (!first.is_object()) return {};
+  return first_string_field(first, {"slug", "event_slug"});
+}
+
 double yes_from_outcome_prices(const nlohmann::json& m) {
   if (!m.contains("outcomePrices")) return 0.0;
   const auto& op = m["outcomePrices"];
@@ -110,6 +137,26 @@ double yes_from_outcome_prices(const nlohmann::json& m) {
 }
 
 }  // namespace
+
+std::string polymarket_url(const MarketSnapshot& m) {
+  // Polymarket frontend URLs are shaped:
+  // https://polymarket.com/event/<event_slug> (event landing)
+  // https://polymarket.com/event/<event_slug>/<slug> (sub-market)
+  // https://polymarket.com/market/<slug> (single-market)
+  // Prefer event_slug + slug when both are known. fall back gracefully.
+  // Returning "" disables the hyperlink in the TUI rather than producing a
+  // dead URL.
+  if (!m.event_slug.empty() && !m.slug.empty() && m.slug != m.event_slug) {
+    return "https://polymarket.com/event/" + m.event_slug + "/" + m.slug;
+  }
+  if (!m.event_slug.empty()) {
+    return "https://polymarket.com/event/" + m.event_slug;
+  }
+  if (!m.slug.empty()) {
+    return "https://polymarket.com/market/" + m.slug;
+  }
+  return {};
+}
 
 PolymarketClient::PolymarketClient(std::string base_url,
                                    std::string_view api_key,
@@ -204,6 +251,8 @@ std::vector<MarketSnapshot> PolymarketClient::get_active_markets(
       if (seen.count(snap.id)) continue;
 
       snap.question = m.value("question", std::string{});
+      snap.slug = first_string_field(m, {"slug", "marketSlug"});
+      snap.event_slug = event_slug_from_market(m);
       snap.yes_price = yes_from_outcome_prices(m);
       if (snap.yes_price <= 0.0) {
         snap.yes_price = parse_double_field(
@@ -212,7 +261,7 @@ std::vector<MarketSnapshot> PolymarketClient::get_active_markets(
       snap.yes_price = std::clamp(snap.yes_price, 0.0, 1.0);
       snap.no_price = 1.0 - snap.yes_price;
 
-      // Prefer endDate (full ISO); endDateIso is often date-only and was breaking TTL.
+      // Prefer endDate (full ISO). endDateIso is often date-only and was breaking TTL.
       std::string end_s = m.value("endDate", std::string{});
       if (end_s.empty()) end_s = m.value("endDateIso", std::string{});
       if (end_s.empty()) end_s = m.value("end_date_iso", std::string{});
@@ -265,7 +314,7 @@ MarketResolution parse_resolution_json(const nlohmann::json& j) {
   }
   if (!prices.is_array() || prices.empty()) return r;
 
-  // Outcomes array is optional (for the label) — don't gate `found` on it.
+  // Outcomes array is optional (for the label) , don't gate `found` on it.
   nlohmann::json outs = nlohmann::json::array();
   if (j.contains("outcomes")) {
     const auto& oc = j["outcomes"];
@@ -287,7 +336,7 @@ MarketResolution parse_resolution_json(const nlohmann::json& j) {
       try {
         p = std::stod(prices[i].get<std::string>());
       } catch (...) {
-        // leave p = 0 and continue; a malformed entry isn't a win.
+        // leave p = 0 and continue. a malformed entry isn't a win.
       }
     }
     if (p >= 0.995) {

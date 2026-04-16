@@ -124,7 +124,7 @@ bool spawn_ollama_serve() {
                     const_cast<char*>("serve"), nullptr};
     execv(resolved->c_str(), argv);
     // If execv fails the grandchild exits with a distinctive code so a
-    // parent using waitpid would see it; init still reaps either way.
+    // parent using waitpid would see it. init still reaps either way.
     _exit(127);
   }
   // Parent reaps the first child (which exited immediately) so it doesn't
@@ -178,7 +178,7 @@ void ensure_local_ollama_running(const std::string& local_llm_url) {
 #ifndef _WIN32
   // Prevent racing auto-starts (e.g. two bot processes started close together).
   // A TTL-based sidecar lets us skip spawn if another process announced one in
-  // the last minute; on crash the stale file is ignored after the TTL expires.
+  // the last minute. on crash the stale file is ignored after the TTL expires.
   namespace fs = std::filesystem;
   fs::path lock_path;
   if (const char* home = std::getenv("HOME"); home && home[0]) {

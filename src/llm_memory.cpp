@@ -49,8 +49,8 @@ void append_buy_memory_entry(const std::string& path, std::string question,
 
   std::lock_guard<std::mutex> lock(g_llm_memory_mutex);
 
-  // Load existing memory. If the file is CORRUPT, do NOT overwrite — the
-  // side-car copy is already stashed by load_json_safe; skip this append so
+  // Load existing memory. If the file is CORRUPT, do NOT overwrite , the
+  // side-car copy is already stashed by load_json_safe. skip this append so
   // the operator can recover. The previous implementation silently reset to
   // [] which could wipe weeks of context.
   nlohmann::json arr = nlohmann::json::array();

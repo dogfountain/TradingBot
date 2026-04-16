@@ -12,7 +12,7 @@ namespace bot::util {
  * Non-throwing typed accessors for `nlohmann::json`. Prefer these to
  * `j[key].get<T>()` in hot paths: they return the default on missing key,
  * wrong type, or numeric string parse failure. JSON is an untrusted wire
- * format — never let a malformed market quote throw out of the poll loop.
+ * format , never let a malformed market quote throw out of the poll loop.
  *
  * For numeric types we additionally tolerate string-encoded numbers because
  * upstream APIs (notably Polymarket Gamma + Binance tickers) are inconsistent

@@ -2,6 +2,7 @@
 
 #include "types.hpp"
 
+#include <cstddef>
 #include <ctime>
 #include <mutex>
 #include <string>
@@ -40,6 +41,18 @@ class RiskEngine {
   // Read-only snapshots for TUI / CSV. Thread-safe.
   double get_loss_today_usd() const;          // magnitude of net drawdown (0 if positive)
   double get_daily_net_pnl_usd() const;       // signed
+  std::size_t get_open_position_count() const;
+  int get_trades_today() const;
+
+  // Constant config accessors so the TUI can render `x / max` without a
+  // separate copy of the config struct.
+  int get_max_daily_trades() const noexcept { return config_.max_daily_trades; }
+  double get_max_daily_net_loss_usd() const noexcept {
+    return config_.max_daily_net_loss_usd;
+  }
+  double get_max_exposure_per_market_usd() const noexcept {
+    return config_.max_exposure_per_market_usd;
+  }
 
  private:
   // Must be called with `mu_` held.

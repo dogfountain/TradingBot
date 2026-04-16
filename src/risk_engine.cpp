@@ -95,3 +95,13 @@ double RiskEngine::get_daily_net_pnl_usd() const {
   std::lock_guard<std::mutex> lk(mu_);
   return daily_net_pnl_usd_;
 }
+
+std::size_t RiskEngine::get_open_position_count() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return open_positions_.size();
+}
+
+int RiskEngine::get_trades_today() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return trades_today_;
+}

@@ -17,9 +17,12 @@
 
 namespace {
 
-// Outcome stats schema version. Bump on breaking field renames; handlers
+// Outcome stats schema version. Bump on breaking field renames. handlers
 // below tolerate reading a forward-compatible superset.
-constexpr int kOutcomeStatsSchema = 1;
+// 1: wins, resolved, recent_win_flags
+// 2: + total_pnl_usd, last_question, last_won, last_pnl_usd,
+// last_resolved_at
+constexpr int kOutcomeStatsSchema = 2;
 
 bool env_bool(const char* key, bool dflt) {
   const char* v = std::getenv(key);
@@ -113,9 +116,14 @@ void BuyOutcomeTracker::ensure_csv_header() {
       !test || test.peek() == std::ifstream::traits_type::eof();
   if (!empty) return;
   std::ofstream out(csv_path_, std::ios::app);
+  // Header v2: appended `entry_stake_usd,realized_pnl_usd` so we can rebuild
+  // total PnL from the CSV. Old (v1) headers in pre-existing files keep the
+  // first 13 columns. the reader only needs `buy_won` at index 9 for
+  // wins/resolved counters and tolerates the extra columns being absent.
   out << "resolved_at,signal_id,market_id,question,signal_time,entry_yes_"
          "price,bought_outcome_index,winner_outcome_index,winner_label,"
-         "buy_won,running_wins,running_resolved,win_rate_pct\n";
+         "buy_won,running_wins,running_resolved,win_rate_pct,entry_stake_"
+         "usd,realized_pnl_usd\n";
 }
 
 void BuyOutcomeTracker::ensure_pending_file() {
@@ -142,6 +150,12 @@ void BuyOutcomeTracker::rebuild_ledger_from_csv_locked() {
   bool header_seen = false;
   std::vector<std::uint8_t> seq;
   seq.reserve(512);
+  double pnl_running = 0.0;
+  bool pnl_seen = false;
+  std::string last_q;
+  bool last_won = false;
+  double last_pnl = 0.0;
+  std::int64_t last_resolved_at = 0;
   while (std::getline(in, line)) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line.empty()) continue;
@@ -157,7 +171,28 @@ void BuyOutcomeTracker::rebuild_ledger_from_csv_locked() {
     } catch (...) {
       continue;
     }
-    seq.push_back(static_cast<std::uint8_t>(bw != 0 ? 1 : 0));
+    const bool won = bw != 0;
+    seq.push_back(static_cast<std::uint8_t>(won ? 1 : 0));
+    last_q = fields[3];
+    last_won = won;
+    if (fields.size() >= 1) {
+      try {
+        last_resolved_at = static_cast<std::int64_t>(std::stoll(fields[0]));
+      } catch (...) {
+      }
+    }
+    // Schema-2 rows include realized_pnl_usd at index 14. Sum when present so
+    // the all-time PnL stat survives a stats.json wipe / restart on a
+    // populated ledger.
+    if (fields.size() >= 15) {
+      try {
+        const double pnl = std::stod(fields[14]);
+        pnl_running += pnl;
+        last_pnl = pnl;
+        pnl_seen = true;
+      } catch (...) {
+      }
+    }
   }
   if (seq.empty()) return;
 
@@ -172,6 +207,13 @@ void BuyOutcomeTracker::rebuild_ledger_from_csv_locked() {
   for (int i = n - take; i < n; ++i) {
     recent_resolved_wins_.push_back(seq[static_cast<std::size_t>(i)]);
   }
+  if (pnl_seen) {
+    total_pnl_usd_ = pnl_running;
+    last_pnl_usd_ = last_pnl;
+  }
+  last_question_ = std::move(last_q);
+  last_won_ = last_won;
+  last_resolved_at_ = last_resolved_at;
 }
 
 void BuyOutcomeTracker::load_ledger_from_stats_json_locked() {
@@ -199,12 +241,35 @@ void BuyOutcomeTracker::load_ledger_from_stats_json_locked() {
   while (static_cast<int>(recent_resolved_wins_.size()) > gate_lookback_) {
     recent_resolved_wins_.pop_front();
   }
+  // Schema-2 fields. Schema-1 stats files simply don't have these keys. the
+  // accumulators stay at 0 / "" and recover as new resolutions land. CSV
+  // recompute (rebuild_ledger_from_csv_locked) wins over JSON when both have
+  // values, since the CSV is always the audit source-of-truth.
+  if (j.contains("total_pnl_usd") && j["total_pnl_usd"].is_number()) {
+    total_pnl_usd_ = j.value("total_pnl_usd", 0.0);
+  }
+  if (j.contains("last_question") && j["last_question"].is_string()) {
+    last_question_ = j.value("last_question", std::string{});
+  }
+  if (j.contains("last_won") && j["last_won"].is_boolean()) {
+    last_won_ = j.value("last_won", false);
+  }
+  if (j.contains("last_pnl_usd") && j["last_pnl_usd"].is_number()) {
+    last_pnl_usd_ = j.value("last_pnl_usd", 0.0);
+  }
+  if (j.contains("last_resolved_at") && j["last_resolved_at"].is_number()) {
+    last_resolved_at_ = j.value("last_resolved_at", std::int64_t{0});
+  }
 }
 
 void BuyOutcomeTracker::load_ledger_on_startup() {
   std::lock_guard<std::mutex> lock(mu_);
+  // Load JSON first so that schema-2 fields (total_pnl_usd, last_*) are
+  // populated even when the CSV is the schema-1 format that lacks the new
+  // columns. The CSV is then authoritative for wins/resolved counters and
+  // overrides PnL only when its rows are schema-2.
+  load_ledger_from_stats_json_locked();
   rebuild_ledger_from_csv_locked();
-  if (resolved_total_ == 0) load_ledger_from_stats_json_locked();
   persist_stats_locked();
 }
 
@@ -218,6 +283,13 @@ void BuyOutcomeTracker::persist_stats_locked() {
     flags.push_back(static_cast<int>(x));
   }
   j["recent_win_flags"] = std::move(flags);
+  j["total_pnl_usd"] = total_pnl_usd_;
+  if (last_resolved_at_ > 0) {
+    j["last_question"] = last_question_;
+    j["last_won"] = last_won_;
+    j["last_pnl_usd"] = last_pnl_usd_;
+    j["last_resolved_at"] = last_resolved_at_;
+  }
   bot::util::write_json_atomic(stats_path_, j);
 }
 
@@ -245,6 +317,7 @@ void BuyOutcomeTracker::load_pending_locked() {
     p.entry_yes_price = item.value("entry_yes_price", 0.0);
     p.entry_stake_usd = item.value("entry_stake_usd", 0.0);
     p.llm_thought = item.value("llm_thought", std::string{});
+    p.url = item.value("url", std::string{});
     if (!p.market_id.empty()) pending_.push_back(std::move(p));
   }
 }
@@ -261,6 +334,7 @@ void BuyOutcomeTracker::save_pending_locked() const {
     o["entry_yes_price"] = p.entry_yes_price;
     o["entry_stake_usd"] = p.entry_stake_usd;
     if (!p.llm_thought.empty()) o["llm_thought"] = p.llm_thought;
+    if (!p.url.empty()) o["url"] = p.url;
     arr.push_back(o);
   }
   bot::util::write_json_atomic(pending_path_, arr);
@@ -313,7 +387,34 @@ OutcomeHudSnapshot BuyOutcomeTracker::hud_snapshot() const {
     ++h.recent_n;
     if (x != 0) ++h.recent_wins;
   }
+  h.total_pnl_usd = total_pnl_usd_;
+  h.last_question = last_question_;
+  h.last_won = last_won_;
+  h.last_pnl_usd = last_pnl_usd_;
+  h.last_resolved_at = last_resolved_at_;
   return h;
+}
+
+std::vector<OutcomePendingRow> BuyOutcomeTracker::pending_snapshot(
+    std::size_t max_rows) const {
+  std::lock_guard<std::mutex> lock(mu_);
+  std::vector<OutcomePendingRow> out;
+  if (max_rows == 0 || pending_.empty()) return out;
+  // Newest-first: pending_ is appended chronologically. reverse-iterate.
+  out.reserve(std::min(max_rows, pending_.size()));
+  for (auto it = pending_.rbegin();
+       it != pending_.rend() && out.size() < max_rows; ++it) {
+    OutcomePendingRow r;
+    r.market_id = it->market_id;
+    r.question = it->question;
+    r.signal_time = it->signal_time;
+    r.expires_at = it->expires_at;
+    r.entry_yes_price = it->entry_yes_price;
+    r.entry_stake_usd = it->entry_stake_usd;
+    r.url = it->url;
+    out.push_back(std::move(r));
+  }
+  return out;
 }
 
 bool BuyOutcomeTracker::allows_buy() const {
@@ -349,6 +450,7 @@ void BuyOutcomeTracker::record_buy(const MarketSnapshot& market,
   p.entry_yes_price = yes_price;
   p.entry_stake_usd = std::max(0.0, decision.position_size_usd);
   p.llm_thought = std::move(llm_thought);
+  p.url = polymarket_url(market);
   pending_.push_back(std::move(p));
   save_pending_locked();
 }
@@ -394,6 +496,12 @@ void BuyOutcomeTracker::poll(const PolymarketClient& pm) {
       while (static_cast<int>(recent_resolved_wins_.size()) > gate_lookback_) {
         recent_resolved_wins_.pop_front();
       }
+      total_pnl_usd_ += pnl_usd;
+      last_question_ = p.question;
+      last_won_ = buy_won;
+      last_pnl_usd_ = pnl_usd;
+      const std::time_t resolved_at = std::time(nullptr);
+      last_resolved_at_ = static_cast<std::int64_t>(resolved_at);
       persist_stats_locked();
       const double rate =
           resolved_total_ > 0
@@ -401,14 +509,15 @@ void BuyOutcomeTracker::poll(const PolymarketClient& pm) {
                  static_cast<double>(resolved_total_))
               : 0.0;
       std::ofstream out(csv_path_, std::ios::app);
-      const std::time_t resolved_at = std::time(nullptr);
       out << std::fixed << static_cast<std::int64_t>(resolved_at) << ','
           << p.signal_id << ',' << csv_escape(p.market_id) << ','
           << csv_escape(p.question) << ',' << p.signal_time << ','
-          << p.entry_yes_price << ",0," << *r->winning_outcome_index << ','
+          << std::setprecision(6) << p.entry_yes_price << ",0,"
+          << *r->winning_outcome_index << ','
           << csv_escape(r->winning_label) << ',' << (buy_won ? 1 : 0) << ','
           << wins_ << ',' << resolved_total_ << ',' << std::setprecision(2)
-          << rate << '\n';
+          << rate << ',' << std::setprecision(6) << p.entry_stake_usd << ','
+          << pnl_usd << '\n';
       out.flush();
     }
 

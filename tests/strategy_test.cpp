@@ -1,11 +1,11 @@
 // Phase-1 strategy tests. The Phase-0 golden file used per-share EV with a
-// fee-on-winning-leg-only model; Phase 1 switches to per-$1-staked EV with
+// fee-on-winning-leg-only model. Phase 1 switches to per-$1-staked EV with
 // fees on both legs. This rewrite is the "diff report" the plan gated on.
 //
 // Formulas (per $1 of intended stake, YES at `price`, fee `f`):
-//   net_win_per_$  = (1 - f)/price - (1 + f)
-//   net_loss_per_$ = (1 + f)
-//   ev_per_$       = p * (1 - f)/price - (1 + f)
+// net_win_per_$ = (1 - f)/price - (1 + f)
+// net_loss_per_$ = (1 + f)
+// ev_per_$ = p * (1 - f)/price - (1 + f)
 
 #include "strategy.hpp"
 #include "types.hpp"
@@ -60,7 +60,7 @@ TEST(StrategyMath, BelowMinEvStillLogsEv) {
 
 TEST(StrategyMath, BuyHighConviction) {
   // p=0.80, price=0.40, fee=0.02:
-  //   ev = 0.80*0.98/0.40 - 1.02 = 1.96 - 1.02 = 0.94 per $1.
+  // ev = 0.80*0.98/0.40 - 1.02 = 1.96 - 1.02 = 0.94 per $1.
   const auto d = decide(0.80, 0.40, default_cfg());
   ASSERT_EQ(d.action, Decision::Action::BUY);
   EXPECT_EQ(d.reason, Decision::Reason::Ok);
@@ -127,7 +127,7 @@ TEST(StrategyMath, ZeroFeeReproducesSimpleOdds) {
   cfg.min_edge = 0.0;
   const auto d = decide(0.7, 0.5, cfg);
   EXPECT_NEAR(d.ev, 0.4, 1e-12);           // 0.7/0.5 - 1 = 0.4
-  // Kelly: b = 1; f* = (0.7*1 - 0.3)/1 = 0.4
+  // Kelly: b = 1. f* = (0.7*1 - 0.3)/1 = 0.4
   EXPECT_NEAR(d.raw_kelly, 0.4, 1e-12);
 }
 

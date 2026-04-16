@@ -1,6 +1,6 @@
 // Critical invariant: a corrupt memory file must NEVER be overwritten.
 // Previously append_buy_memory_entry started from [] on parse failure and
-// wrote that over the live file; this test guards against the regression.
+// wrote that over the live file. this test guards against the regression.
 
 #include "llm_memory.hpp"
 

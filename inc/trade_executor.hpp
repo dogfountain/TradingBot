@@ -7,7 +7,7 @@
 /**
  * Execution modes.
  *
- * Only `Paper` is supported at present — `Live` was a stub that silently
+ * Only `Paper` is supported at present , `Live` was a stub that silently
  * returned `false` for every order. Rather than leave that foot-gun behind,
  * `main()` now refuses to start when `PAPER_TRADING=0` until real order
  * placement (Builder-signed CLOB order submit) is implemented and reviewed.

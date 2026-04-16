@@ -28,13 +28,34 @@ inline std::string outcome_stats_path_from_csv(
   return buy_outcome_csv_path + ".stats.json";
 }
 
-/** Snapshot for TUI (live; no disk read). */
+/** Snapshot for TUI (live. no disk read). */
 struct OutcomeHudSnapshot {
   int wins = 0;
   int resolved = 0;
   int pending = 0;
   int recent_wins = 0;
   int recent_n = 0;
+  // All-time realized PnL across resolved YES positions (USD, signed).
+  // Persisted in stats.json. Wins use yes_position_pnl_usd(). losses are -stake.
+  double total_pnl_usd = 0.0;
+  // Most recent settlement (empty when nothing has resolved yet).
+  std::string last_question;
+  bool last_won = false;
+  double last_pnl_usd = 0.0;
+  std::int64_t last_resolved_at = 0;
+};
+
+/** Lightweight pending-row snapshot for the TUI. */
+struct OutcomePendingRow {
+  std::string market_id;
+  std::string question;
+  std::int64_t signal_time = 0;
+  std::int64_t expires_at = 0;
+  double entry_yes_price = 0.0;
+  double entry_stake_usd = 0.0;
+  // Polymarket frontend URL (built at record_buy time). Empty if the API
+  // didn't supply a slug.
+  std::string url;
 };
 
 /**
@@ -57,6 +78,9 @@ class BuyOutcomeTracker {
 
   OutcomeHudSnapshot hud_snapshot() const;
 
+  /** Up to `max_rows` pending entries, freshest first. Thread-safe. */
+  std::vector<OutcomePendingRow> pending_snapshot(std::size_t max_rows) const;
+
  private:
   struct Pending {
     std::uint64_t signal_id = 0;
@@ -67,6 +91,9 @@ class BuyOutcomeTracker {
     double entry_yes_price = 0.0;
     double entry_stake_usd = 0.0;
     std::string llm_thought;
+    // Cached Polymarket frontend URL so we can rebuild the link without
+    // re-resolving the slug on every TUI tick.
+    std::string url;
   };
 
   static std::int64_t effective_expires(const Pending& p);
@@ -96,6 +123,15 @@ class BuyOutcomeTracker {
   mutable std::mutex mu_;
 
   std::deque<std::uint8_t> recent_resolved_wins_;
+  // All-time realized PnL across resolved YES BUYs (USD, signed). Persisted
+  // alongside wins/resolved in stats.json (schema 2). Schema-1 readers tolerate
+  // a missing field and start from 0. the cumulative figure recovers as new
+  // settlements happen.
+  double total_pnl_usd_ = 0.0;
+  std::string last_question_;
+  bool last_won_ = false;
+  double last_pnl_usd_ = 0.0;
+  std::int64_t last_resolved_at_ = 0;
   bool gate_enabled_ = false;
   double gate_min_win_rate_ = 0.55;
   int gate_min_resolved_ = 8;

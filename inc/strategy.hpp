@@ -13,7 +13,7 @@ struct StrategyConfig {
   double kelly_base_usd = 10000.0;
   double kelly_fraction = 0.25;
   // Minimum EV per $1 staked after fees. Post-Phase-1 this is the canonical
-  // unit; the env name stays STRATEGY_MIN_EV for config compatibility.
+  // unit. the env name stays STRATEGY_MIN_EV for config compatibility.
   double min_ev_threshold = 0.02;
   // If > 0, require (p - yes_price) >= this so the model is clearly above
   // the market-implied YES prob (reduces marginal barely-positive-EV buys).
@@ -21,7 +21,7 @@ struct StrategyConfig {
   double min_bet_size_usd = 1.0;
   double max_bet_size_usd = 1000.0;
   // Fee charged on BOTH legs (entry and exit). See strategy.cpp for the
-  // full formula; an exchange advertising 0.02 roundtrip should split to
+  // full formula. an exchange advertising 0.02 roundtrip should split to
   // 0.01 here if its fee applies only once per direction.
   double fee_rate = 0.02;
   double max_raw_kelly = 0.50;
@@ -37,16 +37,16 @@ inline double clamp(double v, double lo, double hi) noexcept {
 // Core decision function.
 //
 // Per $1 *intended* YES stake at market price `price` (both sides' fees in):
-//   pay   (1 + fee)            up front (stake + entry fee)
-//   win:  collect (1 - fee)/price  (YES pays $1/share, minus exit fee)
-//   lose: collect 0
+// pay (1 + fee) up front (stake + entry fee)
+// win: collect (1 - fee)/price (YES pays $1/share, minus exit fee)
+// lose: collect 0
 //
-//   net_win_per_dollar  = (1 - fee)/price - (1 + fee)
-//   net_loss_per_dollar = -(1 + fee)
-//   ev_per_dollar       = p * net_win - (1 - p) * (1 + fee)
-//                       = p * (1 - fee)/price - (1 + fee)
+// net_win_per_dollar = (1 - fee)/price - (1 + fee)
+// net_loss_per_dollar = -(1 + fee)
+// ev_per_dollar = p * net_win - (1 - p) * (1 + fee)
+// = p * (1 - fee)/price - (1 + fee)
 //
-// Kelly uses b = net_win / |net_loss|;  f* = (p*b - (1-p)) / b.
+// Kelly uses b = net_win / |net_loss|; f* = (p*b - (1-p)) / b.
 //
 // Returns SKIP with a typed `Reason` on invalid inputs (no silent clamping).
 Decision decide(double p, double price, const StrategyConfig& cfg) noexcept;

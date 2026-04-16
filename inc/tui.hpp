@@ -16,9 +16,11 @@ struct TuiUiRow {
   std::string t, act, price, p, ev, ttl, q;
   /** Raw LLM / Ollama reply (empty if none). */
   std::string llm;
+  /** Polymarket frontend URL (OSC-8 hyperlink target); "" suppresses link. */
+  std::string url;
 };
 
-/** BUY outcome HUD (pushed from main each poll; no disk read in renderer). */
+/** BUY outcome HUD (pushed from main each poll. no disk read in renderer). */
 struct BuyOutcomeHud {
   bool tracked = false;
   int wins = 0;
@@ -26,7 +28,49 @@ struct BuyOutcomeHud {
   int pending = 0;
   int recent_wins = 0;
   int recent_n = 0;
-  std::string exec_line;
+  /** Cumulative realized PnL (USD, signed) across all resolved BUYs. */
+  double total_pnl_usd = 0.0;
+  /** Most recent settlement summary (empty when nothing resolved yet). */
+  std::string last_question;
+  bool last_won = false;
+  double last_pnl_usd = 0.0;
+  std::int64_t last_resolved_at = 0;
+};
+
+/** Pending row for the dedicated Pending panel. */
+struct TuiPendingRow {
+  std::string market_id;
+  std::string question;
+  std::int64_t signal_time = 0;
+  std::int64_t expires_at = 0;
+  double entry_yes_price = 0.0;
+  double entry_stake_usd = 0.0;
+  /** Polymarket frontend URL (OSC-8 hyperlink target); "" suppresses link. */
+  std::string url;
+};
+
+/** RiskEngine-backed live counters for the Stats panel. */
+struct RiskHud {
+  bool present = false;
+  std::size_t open_positions = 0;
+  int trades_today = 0;
+  int max_daily_trades = 0;
+  double net_pnl_today_usd = 0.0;
+  double max_daily_net_loss_usd = 0.0;
+  double max_exposure_per_market_usd = 0.0;
+};
+
+/** Per-session counters owned by the run-loop, reset on bot restart. */
+struct SessionHud {
+  std::uint64_t polls = 0;
+  std::uint64_t signals_buy = 0;
+  std::uint64_t signals_skip = 0;
+  std::uint64_t executed = 0;
+  std::uint64_t risk_blocked = 0;
+  std::uint64_t exec_failed = 0;
+  /** Set when the most recent poll executed >0 BUYs (helps the eye notice). */
+  int last_poll_executed = 0;
+  int last_poll_buy_attempted = 0;
 };
 
 struct TuiShared {
@@ -46,13 +90,16 @@ struct TuiShared {
 
   /** First row index in Recent signals + LLM lists (same window for both). */
   int mid_scroll_top = 0;
-  /** When true, keep scrolled to newest rows; wheel up clears this. */
+  /** When true, keep scrolled to newest rows. wheel up clears this. */
   bool mid_follow_tail = true;
   /** Last max visible rows (for PageUp/PageDown in event handler). */
   int mid_last_max_visible = 10;
   /** One-line summary of the last completed poll (EV / ranking stats). */
   std::string scan_summary_line;
   BuyOutcomeHud buy_outcomes;
+  RiskHud risk;
+  SessionHud session;
+  std::vector<TuiPendingRow> pending_rows;
 
   /** Last Polymarket Gamma fetch (main loop updates each poll when TUI on). */
   bool api_polymarket_got = false;
@@ -63,7 +110,7 @@ struct TuiShared {
   bool api_binance_got = false;
   bool api_binance_ok = false;
   int api_binance_ms = 0;
-  /** True during inter-poll sleep (countdown); false while fetch+LLM work runs. */
+  /** True during inter-poll sleep (countdown). false while fetch+LLM work runs. */
   bool poll_in_sleep = false;
   std::chrono::steady_clock::time_point next_poll_deadline{};
   std::chrono::steady_clock::time_point poll_work_start{};
@@ -80,8 +127,14 @@ void tui_set_poll_error(TuiShared* tui, const std::string& err);
 void tui_clear_poll_error(TuiShared* tui);
 void tui_on_poll_started(TuiShared* tui, size_t market_count);
 void tui_set_scan_summary(TuiShared* tui, std::string line);
-/** Updates outcome queue + win-rate + exec line (from `BuyOutcomeTracker::hud_snapshot`). */
+/** Updates outcome queue + win-rate + lifetime PnL (from `BuyOutcomeTracker`). */
 void tui_set_buy_outcomes(TuiShared* tui, BuyOutcomeHud hud);
+/** Pushes the latest pending list (newest first. small N for the panel). */
+void tui_set_pending_rows(TuiShared* tui, std::vector<TuiPendingRow> rows);
+/** Updates RiskEngine counters used by the Stats panel. */
+void tui_set_risk(TuiShared* tui, RiskHud risk);
+/** Updates per-session counters. */
+void tui_set_session(TuiShared* tui, SessionHud session);
 void tui_set_polymarket_ping(TuiShared* tui, bool ok, int latency_ms);
 /** When `enabled` is false, TUI shows Binance as disabled (no ping). */
 void tui_set_binance_ping(TuiShared* tui, bool enabled, bool ok, int latency_ms);

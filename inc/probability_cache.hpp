@@ -16,11 +16,11 @@ struct CachedProbability {
  *
  * Invariants:
  * - Only `p` values in the open interval (0, 1) are stored. Anything NaN,
- *   infinite, or outside that range is silently ignored — we never want a
- *   rogue cached value to feed the strategy.
+ * infinite, or outside that range is silently ignored , we never want a
+ * rogue cached value to feed the strategy.
  * - `purge_expired()` is intended to be called once per poll so the map
- *   doesn't grow unbounded as markets come and go. `get()` also respects
- *   TTL so expired entries never leak out between purges.
+ * doesn't grow unbounded as markets come and go. `get()` also respects
+ * TTL so expired entries never leak out between purges.
  */
 class ProbabilityCache {
  public:

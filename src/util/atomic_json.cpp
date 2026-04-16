@@ -38,7 +38,7 @@ bool write_json_atomic(const std::string& path, const nlohmann::json& doc,
   const std::string tmp = temp_path_for(path);
 
   // Write + fsync. Using POSIX primitives rather than ofstream so fsync(2) is
-  // accessible; an ofstream::flush() only gets the data into the kernel.
+  // accessible. an ofstream::flush() only gets the data into the kernel.
   const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) {
     std::cerr << "[atomic_json] open(" << tmp
@@ -62,7 +62,7 @@ bool write_json_atomic(const std::string& path, const nlohmann::json& doc,
   }
   if (::fsync(fd) != 0) {
     // fsync can legitimately fail on some filesystems (e.g. tmpfs on macOS).
-    // It's not fatal — the rename still gives us atomicity. Log once at debug.
+    // It's not fatal , the rename still gives us atomicity. Log once at debug.
   }
   ::close(fd);
 
@@ -97,7 +97,7 @@ LoadResult load_json_safe(const std::string& path, nlohmann::json& out) {
                         .count();
     std::string side = path + ".corrupt." + std::to_string(ts) + ".json";
     // Copy rather than rename so the live file stays in place for the next
-    // caller; if the caller persists a fresh doc we won't have left a gap.
+    // caller. if the caller persists a fresh doc we won't have left a gap.
     std::ifstream src(path, std::ios::binary);
     std::ofstream dst(side, std::ios::binary | std::ios::trunc);
     if (src && dst) {

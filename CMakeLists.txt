@@ -20,7 +20,10 @@ if(ENABLE_TUI)
   FetchContent_Declare(
     ftxui
     GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI
-    GIT_TAG v5.0.0)
+    # v5.1.0 added the `hyperlink` decorator (OSC-8) used to make every
+    # market question clickable in the dashboard. v5.1.0 is otherwise a
+    # source-compatible bump from v5.0.0 for the elements/components we use.
+    GIT_TAG v5.1.0)
   set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
   set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)

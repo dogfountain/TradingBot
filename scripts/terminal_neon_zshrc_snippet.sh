@@ -1,4 +1,4 @@
-# Append or merge into ~/.zshrc — Terminal.app "Neon Purple" profile + zsh completion.
+# Append or merge into ~/.zshrc , Terminal.app "Neon Purple" profile + zsh completion.
 # Translucency/blur/neon base colors live in the Terminal profile (plist); .zshrc installs
 # the profile and configures tab completion. Requires profile "Clear Dark" as template.
 

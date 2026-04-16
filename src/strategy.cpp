@@ -39,7 +39,7 @@ Decision decide(double p, double price, const StrategyConfig& cfg) noexcept {
   // ---- Per-$1-staked EV with both-sides fees -------------------------------
   const double f = cfg.fee_rate;
   const double net_win  = (1.0 - f) / price - (1.0 + f);
-  const double net_loss = (1.0 + f);  // magnitude; we lose stake + entry fee.
+  const double net_loss = (1.0 + f);  // magnitude. we lose stake + entry fee.
   const double ev = p * net_win - (1.0 - p) * net_loss;
 
   // Abs-model-edge vs quoted YES price (not EV). Guard against weak signals

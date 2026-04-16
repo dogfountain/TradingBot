@@ -30,7 +30,7 @@ class PolymarketClient {
   std::vector<MarketSnapshot> get_active_markets(
       const MarketFilter& filter) const;
 
-  /** Fetch one market; parse resolution when closed (outcomePrices 0/1). */
+  /** Fetch one market. parse resolution when closed (outcomePrices 0/1). */
   std::optional<MarketResolution> get_market_resolution(
       const std::string& market_id) const;
 

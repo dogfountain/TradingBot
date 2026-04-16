@@ -14,7 +14,7 @@ namespace bot::app {
 
 /**
  * Thrown by strict env parsers on malformed values. main() catches and
- * aborts with a clear message; tests can assert on `.what()`.
+ * aborts with a clear message. tests can assert on `.what()`.
  */
 class ConfigError : public std::runtime_error {
  public:
@@ -26,7 +26,7 @@ class ConfigError : public std::runtime_error {
  *
  * Unlike the old `atoi`/`strtod` calls, these reject NaN, infinity, non-
  * numeric junk, and values outside `[min, max]`. Booleans accept exactly
- * `0/1/true/false/yes/no/on/off` (case-insensitive); anything else is a
+ * `0/1/true/false/yes/no/on/off` (case-insensitive). anything else is a
  * ConfigError so typos don't silently fall back to the default.
  *
  * Missing or empty variables return `dflt` unchanged.
@@ -35,11 +35,11 @@ int parse_int(const char* key, int dflt, int min, int max);
 double parse_double(const char* key, double dflt, double min, double max);
 bool parse_bool(const char* key, bool dflt);
 std::string parse_string(const char* key, std::string dflt);
-/** Comma-separated tokens; blanks/whitespace are trimmed out. */
+/** Comma-separated tokens. blanks/whitespace are trimmed out. */
 std::vector<std::string> parse_csv_tokens(const char* key);
 
-/** Load first `.env` found: cwd, then ../, ../../, …. Never overwrites an
- *  already-set env var. */
+/** Load first `.env` found: cwd, then ./, ././, .... Never overwrites an
+ * already-set env var. */
 void load_dotenv_if_present();
 
 struct PolymarketSettings {
@@ -63,6 +63,12 @@ struct LlmSettings {
   bool skip_low_confidence = true;
   std::string buy_memory_path;
   double model_shrink_to_market = 0.0;
+  // Number of concurrent chat-completion HTTP requests we dispatch per
+  // poll. The server still serializes inference unless it's configured for
+  // continuous batching (Ollama: OLLAMA_NUM_PARALLEL=N. llama.cpp: --parallel
+  // N). Even with serial server-side execution, raising this past 1 hides
+  // request roundtrip latency. Read from LLM_CONCURRENCY (default 1, max 32).
+  int concurrency = 1;
 };
 
 struct OutcomeSettings {
@@ -92,7 +98,7 @@ struct AppConfig {
 };
 
 /** Read entire config from the current process environment, throwing
- *  `ConfigError` on any malformed value. `.env` should already be loaded. */
+ * `ConfigError` on any malformed value. `.env` should already be loaded. */
 AppConfig load_from_env();
 
 }  // namespace bot::app

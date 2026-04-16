@@ -24,7 +24,7 @@ void handler(int sig) {
   if (g_should_run) g_should_run->store(false, std::memory_order_relaxed);
   if (g_pipe_write >= 0) {
     const char b = 1;
-    // Ignore EINTR/EAGAIN; the atomic store above is the source of truth and
+    // Ignore EINTR/EAGAIN. the atomic store above is the source of truth and
     // the pipe is just a wakeup hint for select(2)-style loops.
     while (::write(g_pipe_write, &b, 1) == -1 && errno == EINTR) {
     }

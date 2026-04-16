@@ -16,7 +16,7 @@ struct TuiShared;
 
 namespace bot::app {
 
-/** Drives the periodic market scan; returns when `run` goes false. */
+/** Drives the periodic market scan. returns when `run` goes false. */
 void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
                   ProbabilityCache& prob_cache, LLMClient* llm,
                   RiskEngine& risk, TradeExecutor& executor,

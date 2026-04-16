@@ -15,6 +15,7 @@
 #include "types.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -37,8 +38,7 @@ double signal_ttl_sec(const MarketSnapshot& m, const Decision& d) noexcept {
   return static_cast<double>(m.expires_at - t);
 }
 
-void tui_sync_outcome_hud(TuiShared* tui, BuyOutcomeTracker* outcomes,
-                          std::string exec_line) {
+void tui_sync_outcome_hud(TuiShared* tui, BuyOutcomeTracker* outcomes) {
   if (!tui) return;
   BuyOutcomeHud h{};
   if (outcomes) {
@@ -49,9 +49,44 @@ void tui_sync_outcome_hud(TuiShared* tui, BuyOutcomeTracker* outcomes,
     h.pending = s.pending;
     h.recent_wins = s.recent_wins;
     h.recent_n = s.recent_n;
-    h.exec_line = std::move(exec_line);
+    h.total_pnl_usd = s.total_pnl_usd;
+    h.last_question = s.last_question;
+    h.last_won = s.last_won;
+    h.last_pnl_usd = s.last_pnl_usd;
+    h.last_resolved_at = s.last_resolved_at;
   }
   tui_set_buy_outcomes(tui, std::move(h));
+
+  std::vector<TuiPendingRow> rows;
+  if (outcomes) {
+    auto snap = outcomes->pending_snapshot(8);
+    rows.reserve(snap.size());
+    for (auto& p : snap) {
+      TuiPendingRow r;
+      r.market_id = std::move(p.market_id);
+      r.question = std::move(p.question);
+      r.signal_time = p.signal_time;
+      r.expires_at = p.expires_at;
+      r.entry_yes_price = p.entry_yes_price;
+      r.entry_stake_usd = p.entry_stake_usd;
+      r.url = std::move(p.url);
+      rows.push_back(std::move(r));
+    }
+  }
+  tui_set_pending_rows(tui, std::move(rows));
+}
+
+void tui_sync_risk_hud(TuiShared* tui, RiskEngine& risk) {
+  if (!tui) return;
+  RiskHud h{};
+  h.present = true;
+  h.open_positions = risk.get_open_position_count();
+  h.trades_today = risk.get_trades_today();
+  h.max_daily_trades = risk.get_max_daily_trades();
+  h.net_pnl_today_usd = risk.get_daily_net_pnl_usd();
+  h.max_daily_net_loss_usd = risk.get_max_daily_net_loss_usd();
+  h.max_exposure_per_market_usd = risk.get_max_exposure_per_market_usd();
+  tui_set_risk(tui, std::move(h));
 }
 
 }  // namespace
@@ -72,10 +107,14 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
   const bool log_each_market_as_done = (scan_top_buys <= 0);
   const double shrink_w = cfg.llm.model_shrink_to_market;
 
+  SessionHud session{};
   while (run) {
     if (tui) tui_begin_poll_iteration(tui);
     if (outcomes) outcomes->poll(pm);
-    if (tui) tui_sync_outcome_hud(tui, outcomes, "");
+    if (tui) {
+      tui_sync_outcome_hud(tui, outcomes);
+      tui_sync_risk_hud(tui, risk);
+    }
     const std::time_t now = std::time(nullptr);
     std::vector<MarketSnapshot> markets;
     try {
@@ -108,7 +147,8 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
       if (tui) {
         tui_set_polymarket_ping(tui, false, 0);
         tui_set_poll_error(tui, e.what());
-        tui_sync_outcome_hud(tui, outcomes, "");
+        tui_sync_outcome_hud(tui, outcomes);
+        tui_sync_risk_hud(tui, risk);
         tui_begin_poll_sleep(tui, poll_sec);
       } else {
         std::cerr << "Polymarket fetch error: " << e.what() << "\n";
@@ -143,6 +183,7 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
       double p = 0.0;
       bool cache_hit = false;
       bool filter_passed = false;
+      bool needs_llm = false;
       std::string llm_excerpt;
       LlmConfidence conf = LlmConfidence::Unknown;
       Decision decision{};
@@ -154,6 +195,10 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
     std::vector<Work> work;
     work.reserve(markets.size());
 
+    // Phase 1 (sequential, fast): classify each market into "cached", "no
+    // LLM", or "needs LLM". No network calls happen here so this loop is
+    // tight even on cold-cache polls. Items needing an LLM round-trip are
+    // collected and dispatched in Phase 2 below.
     for (const auto& market : markets) {
       const double price = market.yes_price;
       const bool filter_passed = should_query_llm(market, filter, now);
@@ -167,57 +212,111 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
         continue;
       }
 
+      Work w;
+      w.market = market;
+      w.price = price;
+      w.filter_passed = filter_passed;
       std::optional<double> cached = prob_cache.get(market.id);
-      bool cache_hit = cached.has_value();
-      double p = price;
-      std::string llm_excerpt;
-      LlmConfidence conf = LlmConfidence::Unknown;
-      if (cache_hit) {
-        p = *cached;
-        llm_excerpt = "(cached p)";
-      } else if (llm) {
-        const SpotPriceContext spot = spot_for_question(
-            market.question, binance_cache, binance_http, binance_spot_enabled);
-        LlmEstimate est =
-            llm->estimate_probability(market, now, spot, buy_memory);
-        p = est.p;
-        llm_excerpt = std::move(est.raw);
-        conf = est.confidence;
-        if (llm_excerpt.empty()) llm_excerpt = "—";
-        prob_cache.set(market.id, p);
+      if (cached.has_value()) {
+        w.cache_hit = true;
+        w.p = *cached;
+        w.llm_excerpt = "(cached p)";
+      } else if (!llm) {
+        w.cache_hit = false;
+        w.p = price;
+        w.llm_excerpt = "— (no LLM)";
       } else {
-        p = price;
-        llm_excerpt = "— (no LLM)";
+        // Defer the actual chat-completion to Phase 2 so we can fan it out.
+        w.cache_hit = false;
+        w.needs_llm = true;
+        w.p = price;  // placeholder. overwritten by worker
       }
+      work.push_back(std::move(w));
+    }
 
+    // Phase 2 (parallel): drain pending LLM tasks across N worker threads.
+    // Each worker owns its own LLMClient and CurlHttpClient so no state is
+    // shared across threads except the (already mutex-guarded) caches and
+    // the per-Work result slot. With OLLAMA_NUM_PARALLEL>=N (or llama.cpp
+    // --parallel N), the server batches inference and we get near-linear
+    // throughput. without it the server queues but we still hide HTTP
+    // round-trip latency.
+    if (llm) {
+      std::vector<std::size_t> need;
+      need.reserve(work.size());
+      for (std::size_t i = 0; i < work.size(); ++i) {
+        if (work[i].needs_llm) need.push_back(i);
+      }
+      if (!need.empty()) {
+        const int requested = cfg.llm.concurrency;
+        const int nthr = std::clamp(
+            requested, 1, static_cast<int>(need.size()));
+        auto run_one = [&](Work& w, LLMClient& client,
+                           CurlHttpClient& bn_http) {
+          const SpotPriceContext spot = spot_for_question(
+              w.market.question, binance_cache, bn_http, binance_spot_enabled);
+          LlmEstimate est =
+              client.estimate_probability(w.market, now, spot, buy_memory);
+          w.p = est.p;
+          w.llm_excerpt =
+              est.raw.empty() ? std::string("—") : std::move(est.raw);
+          w.conf = est.confidence;
+          prob_cache.set(w.market.id, w.p);
+        };
+        if (nthr <= 1) {
+          for (std::size_t idx : need) run_one(work[idx], *llm, binance_http);
+        } else {
+          std::atomic<std::size_t> next{0};
+          std::vector<std::thread> threads;
+          threads.reserve(static_cast<std::size_t>(nthr));
+          for (int t = 0; t < nthr; ++t) {
+            threads.emplace_back([&, t]() {
+              (void)t;
+              // Per-thread clients: CURL easy handles aren't shareable
+              // across threads, and a fresh LLMClient is essentially free
+              // (it's a few strings + a curl handle).
+              LLMClient worker(cfg.llm.api_key, cfg.llm.url, cfg.llm.model);
+              CurlHttpClient bn_http;
+              for (;;) {
+                const std::size_t k =
+                    next.fetch_add(1, std::memory_order_relaxed);
+                if (k >= need.size()) break;
+                run_one(work[need[k]], worker, bn_http);
+              }
+            });
+          }
+          for (auto& th : threads) th.join();
+        }
+      }
+    }
+
+    // Phase 3 (sequential): apply shrink, decide(), confidence/gate skips,
+    // then log each row. Order matches Phase 1's classification order so
+    // the TUI list is stable.
+    for (auto& w : work) {
       if (shrink_w > 0.0) {
-        p = p * (1.0 - shrink_w) + price * shrink_w;
-        if (p < 0.0) p = 0.0;
-        if (p > 1.0) p = 1.0;
+        w.p = w.p * (1.0 - shrink_w) + w.price * shrink_w;
+        if (w.p < 0.0) w.p = 0.0;
+        if (w.p > 1.0) w.p = 1.0;
       }
-
-      Decision decision = decide(p, price, strat);
+      Decision decision = decide(w.p, w.price, strat);
       const char* skip_reason = nullptr;
-
-      if (skip_low_conf && !cache_hit && llm &&
-          conf == LlmConfidence::Low &&
+      if (skip_low_conf && !w.cache_hit && llm &&
+          w.conf == LlmConfidence::Low &&
           decision.action == Decision::Action::BUY) {
         decision = Decision::skip_with_ev(decision.ev,
                                           Decision::Reason::LowConfidence);
         skip_reason = "low_confidence";
       }
-
       if (decision.action == Decision::Action::BUY && outcomes &&
           !outcomes->allows_buy()) {
         decision = Decision::skip_with_ev(decision.ev,
                                           Decision::Reason::GateBlocked);
         skip_reason = "gate";
       }
-
-      work.push_back(Work{market, price, p, cache_hit, filter_passed,
-                          std::move(llm_excerpt), conf, decision, skip_reason});
+      w.decision = decision;
+      w.skip_reason = skip_reason;
       if (log_each_market_as_done) {
-        const Work& w = work.back();
         logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
                    w.decision, risk.get_loss_today_usd(), strat,
                    signal_ttl_sec(w.market, w.decision), w.skip_reason);
@@ -283,6 +382,8 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
     int n_buy_for_exec = 0;
     int n_risk_blocked = 0;
     int n_executed = 0;
+    int n_exec_failed = 0;
+    int n_skips_logged = 0;
     for (auto& w : work) {
       if (!log_each_market_as_done) {
         logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
@@ -294,6 +395,7 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
                      w.skip_reason ? std::string_view(w.skip_reason)
                                    : std::string_view());
       }
+      if (w.decision.action != Decision::Action::BUY) ++n_skips_logged;
 
       if (w.decision.action != Decision::Action::BUY) continue;
       ++n_buy_for_exec;
@@ -301,27 +403,35 @@ void run_bot_loop(const AppConfig& cfg, PolymarketClient& pm,
         ++n_risk_blocked;
         continue;
       }
-      if (!executor.execute(w.market.id, w.decision, w.price)) continue;
+      if (!executor.execute(w.market.id, w.decision, w.price)) {
+        ++n_exec_failed;
+        continue;
+      }
       risk.record_trade(w.market.id, w.decision, 0.0);
       if (outcomes)
         outcomes->record_buy(w.market, w.decision, w.price, w.llm_excerpt);
       ++n_executed;
-      if (tui && outcomes) tui_sync_outcome_hud(tui, outcomes, "");
+      if (tui) {
+        tui_sync_outcome_hud(tui, outcomes);
+        tui_sync_risk_hud(tui, risk);
+      }
     }
 
+    // Session counters: lifetime totals since the bot started, plus
+    // per-poll executed/attempted so the Stats panel shows whether the
+    // most recent poll actually fired.
+    session.polls += 1;
+    session.signals_buy += static_cast<std::uint64_t>(n_buy_for_exec);
+    session.signals_skip += static_cast<std::uint64_t>(n_skips_logged);
+    session.executed += static_cast<std::uint64_t>(n_executed);
+    session.risk_blocked += static_cast<std::uint64_t>(n_risk_blocked);
+    session.exec_failed += static_cast<std::uint64_t>(n_exec_failed);
+    session.last_poll_executed = n_executed;
+    session.last_poll_buy_attempted = n_buy_for_exec;
     if (tui) {
-      std::string exec;
-      if (n_buy_for_exec > 0) {
-        std::ostringstream ex;
-        ex << "Executed (paper/risk)  " << n_executed << " / "
-           << n_buy_for_exec;
-        if (n_risk_blocked > 0) {
-          ex << "  ·  " << n_risk_blocked
-             << " skipped (RISK_* limits vs position size)";
-        }
-        exec = ex.str();
-      }
-      tui_sync_outcome_hud(tui, outcomes, std::move(exec));
+      tui_set_session(tui, session);
+      tui_sync_outcome_hud(tui, outcomes);
+      tui_sync_risk_hud(tui, risk);
     }
 
     if (tui) tui_begin_poll_sleep(tui, poll_sec);

@@ -257,6 +257,7 @@ AppConfig load_from_env() {
   l.buy_memory_path = parse_string("LLM_BUY_MEMORY_PATH", "");
   l.model_shrink_to_market =
       parse_double("MODEL_SHRINK_TO_MARKET", 0.0, 0.0, 1.0);
+  l.concurrency = parse_int("LLM_CONCURRENCY", 1, 1, 32);
 
   auto& o = c.outcomes;
   o.enabled = parse_bool("TRACK_BUY_OUTCOMES", true);

@@ -5,7 +5,7 @@
 namespace bot::util {
 
 // RAII advisory single-writer lock over a sidecar file using flock(2).
-// On construction attempts to acquire an exclusive non-blocking lock; on
+// On construction attempts to acquire an exclusive non-blocking lock. on
 // failure `held()` returns false and callers can decide whether to bail out
 // or proceed read-only. The file descriptor is closed on destruction, which
 // releases the flock.

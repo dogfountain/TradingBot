@@ -20,17 +20,22 @@ struct LlmEstimate {
 
 LlmConfidence extract_confidence(std::string_view text);
 
+/** True when the reply is a small-model safety refusal ("I can't help with
+ * that request.", "I'm sorry, but I can't provide...", ...). Used to tag the
+ * raw text and force CONFIDENCE: Low so the trade is gated. */
+bool looks_like_refusal(std::string_view text);
+
 class LLMClient {
  public:
-  /** Local OpenAI-compatible chat completions (`POST …/v1/chat/completions`). */
+  /** Local OpenAI-compatible chat completions (`POST .../v1/chat/completions`). */
   LLMClient(std::string api_key, std::string chat_completions_url,
             std::string model_id = "llama3.2");
 
   /**
-   * Uses full market snapshot + wall time (UTC) + optional Binance spot.
-   * Optional `buy_memory`: past resolved BUYs (reasoning vs outcome), prepended
-   * to the user message when non-empty.
-   */
+ * Uses full market snapshot + wall time (UTC) + optional Binance spot.
+ * Optional `buy_memory`: past resolved BUYs (reasoning vs outcome), prepended
+ * to the user message when non-empty.
+ */
   LlmEstimate estimate_probability(
       const MarketSnapshot& market, std::time_t now_utc,
       const SpotPriceContext& spot = SpotPriceContext{},
@@ -40,6 +45,14 @@ class LLMClient {
   std::string api_key_;
   std::string base_url_;
   std::string model_id_;
+  // Cap on generated tokens per completion. Read once from LLM_MAX_TOKENS at
+  // construction (default 192). Most replies are bullets + a "P(YES): 0.xx"
+  // line. anything past that is wasted latency on local GPUs.
+  int max_tokens_ = 192;
+  // When true, append a short reminder to the prompt so the model produces a
+  // minimal reply (2 bullets each side, no commentary). Read from
+  // LLM_TERSE_MODE=1.
+  bool terse_mode_ = false;
   CurlHttpClient http_;
 };
 
