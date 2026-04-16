@@ -10,3 +10,14 @@ __pycache__/
 .venv/
 .venv-tui/
 venv/
+
+# Outcome/LLM runtime artifacts
+*.stats.json
+*_pending.json
+*.llm_memory.json
+*.llm_memory.corrupt.*.json
+*.lock
+
+# IDE
+*.code-workspace
+.vscode/
