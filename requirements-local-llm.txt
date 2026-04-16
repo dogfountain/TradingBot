@@ -1,3 +1,7 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
-llama-cpp-python>=0.3.0
+# Pinned for reproducibility. Regenerate with:
+#   python -m venv .venv && . .venv/bin/activate
+#   pip install fastapi uvicorn llama-cpp-python && pip freeze > requirements-local-llm.txt
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+llama-cpp-python==0.3.1
+pydantic==2.9.2

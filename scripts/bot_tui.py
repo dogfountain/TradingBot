@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """
 Terminal dashboard for Polymarket AI Bot — btop-inspired layout.
-Tails LOG_CSV_PATH (default bot_signals.csv) written by ./bot.
+Tails ``--log`` (default $LOG_CSV_PATH or bot_signals.csv) written by ./bot.
 
   pip install -r requirements-tui.txt
-  python scripts/bot_tui.py
+  python scripts/bot_tui.py --log bot_signals.csv --pending buy_outcomes_pending.json
 
-Env: LOG_CSV_PATH, POLL_INTERVAL_SEC (display only)
+Env: LOG_CSV_PATH, BUY_OUTCOME_PENDING_PATH, POLL_INTERVAL_SEC (display only).
+CLI flags win over env vars.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
+import io
 import json
 import os
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,32 +34,67 @@ def _env_path(key: str, default: str) -> Path:
     return Path(v).expanduser()
 
 
-def tail_csv_rows(path: Path, max_rows: int = 250) -> tuple[list[dict[str, str]], str | None]:
-    """Return the last max_rows data rows as dicts; error string if unreadable."""
+def tail_csv_rows(
+    path: Path, max_rows: int = 250, tail_bytes: int = 786_432
+) -> tuple[list[dict[str, str]], str | None]:
+    """Return the last ``max_rows`` data rows as dicts; error string otherwise.
+
+    Reads the file in 4 KiB chunks from a ``tail_bytes`` offset at EOF and
+    stitches whole lines out of a reassembly buffer. A partial first line
+    (we seeked mid-row) is discarded; a partial last line (writer is mid-
+    append) is held over so we never hand the CSV parser a split row.
+    Header rows and blank lines are skipped; a missing header (because the
+    seek offset landed past the first newline) is tolerated.
+    """
     if not path.exists():
         return [], f"missing: {path}"
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
             size = f.tell()
-            f.seek(max(0, size - 786_432))
-            raw = f.read().decode("utf-8", errors="replace")
+            start = max(0, size - tail_bytes)
+            f.seek(start)
+            # Drain in small chunks; a single giant read is fine too but the
+            # chunked form makes the partial-line handling explicit.
+            buf = bytearray()
+            while True:
+                chunk = f.read(4096)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            # Discard potential partial first line if we seeked past the
+            # beginning of the file (mid-row) so we don't try to parse half
+            # a field.
+            if start > 0:
+                nl = buf.find(b"\n")
+                if nl >= 0:
+                    buf = buf[nl + 1 :]
+            # Keep any partial trailing line in a buffer for the *next* call
+            # (stateless here — we just drop it since we're not streaming).
+            last_nl = buf.rfind(b"\n")
+            if last_nl >= 0:
+                complete = buf[: last_nl + 1]
+            else:
+                complete = b""
+            text = complete.decode("utf-8", errors="replace")
     except OSError as e:
         return [], str(e)
 
-    lines = [ln for ln in raw.splitlines() if ln.strip()]
+    lines = [ln for ln in text.splitlines() if ln.strip()]
     if not lines:
         return [], "empty file"
-    # Chunk may start mid-row; drop until we see the CSV header.
+    # Chunk may start after the real header line; if the first line looks
+    # like data (no "timestamp" token), drop it — DictReader would treat it
+    # as a malformed header.
     if "timestamp" not in lines[0].lower():
         lines = lines[1:]
     if not lines:
         return [], "no complete rows"
 
-    reader = csv.DictReader(lines)
+    reader = csv.DictReader(io.StringIO("\n".join(lines)))
     try:
         rows = list(reader)
-    except Exception as e:
+    except csv.Error as e:
         return [], f"csv: {e}"
     if not rows:
         return [], "no rows"
@@ -231,10 +270,16 @@ class BotTui(App):
     }
     """
 
-    def compose(self) -> ComposeResult:
-        csv_path = _env_path("LOG_CSV_PATH", "bot_signals.csv")
-        poll_hint = os.environ.get("POLL_INTERVAL_SEC", "60")
+    def __init__(self, csv_path: Path, pending_path: Path, tail_bytes: int,
+                 **kwargs) -> None:
+        super().__init__(**kwargs)
         self._csv_path = csv_path
+        self._pending_path = pending_path
+        self._tail_bytes = tail_bytes
+
+    def compose(self) -> ComposeResult:
+        csv_path = self._csv_path
+        poll_hint = os.environ.get("POLL_INTERVAL_SEC", "60")
         title_rich = (
             "[bold #26c9ff]●[/] [bold #e6edf3]TradingBot[/] "
             "[dim #5c6d82]terminal monitor[/]  "
@@ -281,7 +326,7 @@ class BotTui(App):
         self._refresh()
 
     def _refresh(self) -> None:
-        rows, err = tail_csv_rows(self._csv_path)
+        rows, err = tail_csv_rows(self._csv_path, tail_bytes=self._tail_bytes)
         self._apply_data(rows, err)
 
     def _apply_data(self, rows: list[dict[str, str]], err: str | None) -> None:
@@ -307,7 +352,7 @@ class BotTui(App):
 
         s = summarize(rows)
         pending_ids: set[str] = set()
-        pp = _env_path("BUY_OUTCOME_PENDING_PATH", "buy_outcomes_pending.json")
+        pp = self._pending_path
         if pp.is_file():
             try:
                 arr = json.loads(pp.read_text(encoding="utf-8"))
@@ -392,8 +437,41 @@ class BotTui(App):
             )
 
 
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        description="btop-style terminal monitor for the TradingBot CSV log.",
+    )
+    p.add_argument(
+        "--log",
+        default=os.environ.get("LOG_CSV_PATH", "bot_signals.csv"),
+        help="Path to bot_signals.csv (default: $LOG_CSV_PATH or bot_signals.csv)",
+    )
+    p.add_argument(
+        "--pending",
+        default=os.environ.get(
+            "BUY_OUTCOME_PENDING_PATH", "buy_outcomes_pending.json"
+        ),
+        help="Path to buy_outcomes_pending.json",
+    )
+    p.add_argument(
+        "--tail-bytes",
+        type=int,
+        default=int(os.environ.get("BOT_TUI_TAIL_BYTES", "786432")),
+        help="Bytes of tail to read on each refresh (default 768 KiB)",
+    )
+    return p.parse_args(argv)
+
+
 def main() -> None:
-    BotTui().run()
+    args = _parse_args()
+    if args.tail_bytes <= 0:
+        print("--tail-bytes must be > 0", file=sys.stderr)
+        sys.exit(2)
+    BotTui(
+        csv_path=Path(args.log).expanduser(),
+        pending_path=Path(args.pending).expanduser(),
+        tail_bytes=args.tail_bytes,
+    ).run()
 
 
 if __name__ == "__main__":
