@@ -1,54 +1,111 @@
-// Placeholder tests for the strict env parser introduced in Phase 4.
-// Today main.cpp parses with std::atoi / std::strtod directly; the helpers
-// below test the contract the new parser is expected to honor. Tests that
-// depend on the new symbols are guarded by BOT_HAS_STRICT_ENV so Phase 0
-// compiles cleanly before the parser exists.
+#include "app/config.hpp"
 
 #include <gtest/gtest.h>
 
-#if __has_include("app/env_parse.hpp")
-#include "app/env_parse.hpp"
-#define BOT_HAS_STRICT_ENV 1
-#endif
+#include <cstdlib>
 
-TEST(EnvParsePlaceholder, CompilesWithoutStrictHelpers) {
-  // Until Phase 4 lands, this test exists only to keep the test binary linked.
-  EXPECT_TRUE(true);
-}
+namespace {
 
-#ifdef BOT_HAS_STRICT_ENV
+struct EnvGuard {
+  const char* key;
+  bool had_prev = false;
+  std::string prev;
+  EnvGuard(const char* k, const char* v) : key(k) {
+    if (const char* p = std::getenv(k); p) {
+      had_prev = true;
+      prev = p;
+    }
+    setenv(k, v, 1);
+  }
+  ~EnvGuard() {
+    if (had_prev)
+      setenv(key, prev.c_str(), 1);
+    else
+      unsetenv(key);
+  }
+};
+
+}  // namespace
+
 TEST(EnvParseStrict, RejectsGarbageInteger) {
-  setenv("BOT_TEST_INT", "not-a-number", 1);
+  EnvGuard g("BOT_TEST_INT", "not-a-number");
   EXPECT_THROW(bot::app::parse_int("BOT_TEST_INT", 1, 0, 100),
-               std::invalid_argument);
-  unsetenv("BOT_TEST_INT");
+               bot::app::ConfigError);
 }
 
 TEST(EnvParseStrict, RejectsOutOfRange) {
-  setenv("BOT_TEST_INT", "999", 1);
+  EnvGuard g("BOT_TEST_INT", "999");
   EXPECT_THROW(bot::app::parse_int("BOT_TEST_INT", 1, 0, 100),
-               std::out_of_range);
-  unsetenv("BOT_TEST_INT");
+               bot::app::ConfigError);
+}
+
+TEST(EnvParseStrict, AcceptsValidInteger) {
+  EnvGuard g("BOT_TEST_INT", "42");
+  EXPECT_EQ(bot::app::parse_int("BOT_TEST_INT", 1, 0, 100), 42);
+}
+
+TEST(EnvParseStrict, MissingReturnsDefault) {
+  unsetenv("BOT_TEST_MISSING_KEY");
+  EXPECT_EQ(bot::app::parse_int("BOT_TEST_MISSING_KEY", 7, 0, 100), 7);
+  EXPECT_DOUBLE_EQ(bot::app::parse_double("BOT_TEST_MISSING_KEY", 3.14, 0, 10),
+                   3.14);
+  EXPECT_TRUE(bot::app::parse_bool("BOT_TEST_MISSING_KEY", true));
 }
 
 TEST(EnvParseStrict, RejectsNanAndInfForDoubles) {
-  setenv("BOT_TEST_D", "nan", 1);
+  {
+    EnvGuard g("BOT_TEST_D", "nan");
+    EXPECT_THROW(bot::app::parse_double("BOT_TEST_D", 0.0, 0.0, 1.0),
+                 bot::app::ConfigError);
+  }
+  {
+    EnvGuard g("BOT_TEST_D", "inf");
+    EXPECT_THROW(bot::app::parse_double("BOT_TEST_D", 0.0, 0.0, 1.0),
+                 bot::app::ConfigError);
+  }
+}
+
+TEST(EnvParseStrict, RejectsDoubleOutOfRange) {
+  EnvGuard g("BOT_TEST_D", "1.5");
   EXPECT_THROW(bot::app::parse_double("BOT_TEST_D", 0.0, 0.0, 1.0),
-               std::invalid_argument);
-  setenv("BOT_TEST_D", "inf", 1);
-  EXPECT_THROW(bot::app::parse_double("BOT_TEST_D", 0.0, 0.0, 1.0),
-               std::invalid_argument);
-  unsetenv("BOT_TEST_D");
+               bot::app::ConfigError);
+}
+
+TEST(EnvParseStrict, AcceptsValidDouble) {
+  EnvGuard g("BOT_TEST_D", "0.25");
+  EXPECT_DOUBLE_EQ(bot::app::parse_double("BOT_TEST_D", 0.0, 0.0, 1.0), 0.25);
 }
 
 TEST(EnvParseStrict, BooleanAcceptsCommonForms) {
-  setenv("BOT_TEST_B", "true", 1);
-  EXPECT_TRUE(bot::app::parse_bool("BOT_TEST_B", false));
-  setenv("BOT_TEST_B", "no", 1);
-  EXPECT_FALSE(bot::app::parse_bool("BOT_TEST_B", true));
-  setenv("BOT_TEST_B", "typo", 1);
-  EXPECT_THROW(bot::app::parse_bool("BOT_TEST_B", false),
-               std::invalid_argument);
-  unsetenv("BOT_TEST_B");
+  {
+    EnvGuard g("BOT_TEST_B", "true");
+    EXPECT_TRUE(bot::app::parse_bool("BOT_TEST_B", false));
+  }
+  {
+    EnvGuard g("BOT_TEST_B", "YES");
+    EXPECT_TRUE(bot::app::parse_bool("BOT_TEST_B", false));
+  }
+  {
+    EnvGuard g("BOT_TEST_B", "no");
+    EXPECT_FALSE(bot::app::parse_bool("BOT_TEST_B", true));
+  }
+  {
+    EnvGuard g("BOT_TEST_B", "off");
+    EXPECT_FALSE(bot::app::parse_bool("BOT_TEST_B", true));
+  }
 }
-#endif
+
+TEST(EnvParseStrict, BooleanRejectsTypos) {
+  EnvGuard g("BOT_TEST_B", "typo");
+  EXPECT_THROW(bot::app::parse_bool("BOT_TEST_B", false),
+               bot::app::ConfigError);
+}
+
+TEST(EnvParseStrict, CsvTokensStripsWhitespace) {
+  EnvGuard g("BOT_TEST_CSV", " bitcoin , btc ,,  ethereum");
+  const auto tokens = bot::app::parse_csv_tokens("BOT_TEST_CSV");
+  ASSERT_EQ(tokens.size(), 3u);
+  EXPECT_EQ(tokens[0], "bitcoin");
+  EXPECT_EQ(tokens[1], "btc");
+  EXPECT_EQ(tokens[2], "ethereum");
+}

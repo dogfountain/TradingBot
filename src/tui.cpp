@@ -632,8 +632,25 @@ void run_tui(TuiShared& state, std::atomic<bool>& g_run) {
     return false;
   });
 
-  screen.Loop(cmp);
-  g_run = false;
-  g_active_screen = nullptr;
-  tick.join();
+  // RAII guard: even if Loop throws, we must clear g_active_screen, flip
+  // g_run, and join the tick thread — otherwise the signal handler still
+  // holds a stale pointer and the tick thread writes to a dangling screen.
+  struct Cleanup {
+    std::atomic<bool>* run;
+    std::thread* tick;
+    ~Cleanup() {
+      if (run) run->store(false);
+      g_active_screen = nullptr;
+      if (tick && tick->joinable()) tick->join();
+    }
+  } cleanup{&g_run, &tick};
+
+  try {
+    screen.Loop(cmp);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "[tui] unhandled exception in screen loop: %s\n",
+                 e.what());
+  } catch (...) {
+    std::fprintf(stderr, "[tui] unhandled non-std exception in screen loop\n");
+  }
 }
