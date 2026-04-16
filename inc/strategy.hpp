@@ -46,7 +46,7 @@ inline double clamp(double v, double lo, double hi) noexcept {
 // ev_per_dollar = p * net_win - (1 - p) * (1 + fee)
 // = p * (1 - fee)/price - (1 + fee)
 //
-// Kelly uses b = net_win / |net_loss|; f* = (p*b - (1-p)) / b.
+// Kelly uses b = net_win / |net_loss|. f* = (p*b - (1-p)) / b.
 //
 // Returns SKIP with a typed `Reason` on invalid inputs (no silent clamping).
 Decision decide(double p, double price, const StrategyConfig& cfg) noexcept;

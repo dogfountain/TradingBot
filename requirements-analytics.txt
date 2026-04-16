@@ -1,5 +1,5 @@
 # Pinned for reproducibility. Regenerate with:
-#   python -m venv .venv && . .venv/bin/activate
-#   pip install pandas numpy && pip freeze > requirements-analytics.txt
+# python -m venv .venv && . .venv/bin/activate
+# pip install pandas numpy && pip freeze > requirements-analytics.txt
 pandas==2.2.2
 numpy==1.26.4
