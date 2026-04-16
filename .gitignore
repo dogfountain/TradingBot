@@ -1,0 +1,23 @@
+/bot
+build/
+cmake-build-*/
+.cache/
+*.csv
+.env
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+.venv-tui/
+venv/
+
+# Outcome/LLM runtime artifacts
+*.stats.json
+*_pending.json
+*.llm_memory.json
+*.llm_memory.corrupt.*.json
+*.lock
+
+# IDE
+*.code-workspace
+.vscode/

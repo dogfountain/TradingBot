@@ -1,0 +1,4 @@
+# Pinned for reproducibility. Regenerate with:
+# python -m venv .venv && . .venv/bin/activate
+# pip install textual && pip freeze > requirements-tui.txt
+textual==0.71.0
