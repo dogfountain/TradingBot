@@ -57,7 +57,7 @@ endif()
 # Core sources are auto-derived so Makefile and CMake stay in sync.
 # tui.cpp vs tui_stub.cpp is the only explicit swap.
 # -------------------------------------------------------------------------
-file(GLOB BOT_SOURCES_ALL CONFIGURE_DEPENDS
+file(GLOB_RECURSE BOT_SOURCES_ALL CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM BOT_SOURCES_ALL
   "${CMAKE_CURRENT_SOURCE_DIR}/src/tui.cpp"

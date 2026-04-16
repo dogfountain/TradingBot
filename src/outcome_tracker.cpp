@@ -2,19 +2,24 @@
 
 #include "llm_memory.hpp"
 #include "risk_engine.hpp"
+#include "util/atomic_json.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <string_view>
 
-#include <algorithm>
-
 namespace {
+
+// Outcome stats schema version. Bump on breaking field renames; handlers
+// below tolerate reading a forward-compatible superset.
+constexpr int kOutcomeStatsSchema = 1;
 
 bool env_bool(const char* key, bool dflt) {
   const char* v = std::getenv(key);
@@ -116,8 +121,8 @@ void BuyOutcomeTracker::ensure_csv_header() {
 void BuyOutcomeTracker::ensure_pending_file() {
   std::ifstream in(pending_path_);
   if (in) return;
-  std::ofstream out(pending_path_, std::ios::trunc);
-  out << "[]";
+  // Atomic write so the first ever create is also crash-safe.
+  bot::util::write_json_atomic(pending_path_, nlohmann::json::array());
 }
 
 void BuyOutcomeTracker::ensure_stats_file() {
@@ -170,12 +175,17 @@ void BuyOutcomeTracker::rebuild_ledger_from_csv_locked() {
 }
 
 void BuyOutcomeTracker::load_ledger_from_stats_json_locked() {
-  std::ifstream in(stats_path_);
-  if (!in) return;
-  std::string raw((std::istreambuf_iterator<char>(in)),
-                  std::istreambuf_iterator<char>());
-  if (raw.empty()) return;
-  nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
+  nlohmann::json j;
+  auto r = bot::util::load_json_safe(stats_path_, j);
+  if (!r.ok) {
+    if (r.corrupt) {
+      std::cerr << "[outcome_tracker] stats JSON corrupt; starting with in-"
+                   "memory counters and will re-persist on next update. "
+                   "Corrupt copy: "
+                << r.corrupt_copy_path << '\n';
+    }
+    return;
+  }
   if (!j.is_object()) return;
   wins_ = j.value("wins", 0);
   resolved_total_ = j.value("resolved", 0);
@@ -200,6 +210,7 @@ void BuyOutcomeTracker::load_ledger_on_startup() {
 
 void BuyOutcomeTracker::persist_stats_locked() {
   nlohmann::json j;
+  j["schema"] = kOutcomeStatsSchema;
   j["wins"] = wins_;
   j["resolved"] = resolved_total_;
   nlohmann::json flags = nlohmann::json::array();
@@ -207,17 +218,20 @@ void BuyOutcomeTracker::persist_stats_locked() {
     flags.push_back(static_cast<int>(x));
   }
   j["recent_win_flags"] = std::move(flags);
-  std::ofstream out(stats_path_, std::ios::trunc);
-  out << j.dump(2);
+  bot::util::write_json_atomic(stats_path_, j);
 }
 
 void BuyOutcomeTracker::load_pending_locked() {
-  std::ifstream in(pending_path_);
-  if (!in) return;
-  std::string raw((std::istreambuf_iterator<char>(in)),
-                  std::istreambuf_iterator<char>());
-  if (raw.empty()) return;
-  nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
+  nlohmann::json j;
+  auto r = bot::util::load_json_safe(pending_path_, j);
+  if (!r.ok) {
+    if (r.corrupt) {
+      std::cerr << "[outcome_tracker] pending JSON corrupt; starting with "
+                   "an empty in-memory pending set. Corrupt copy: "
+                << r.corrupt_copy_path << '\n';
+    }
+    return;
+  }
   if (!j.is_array()) return;
   pending_.clear();
   for (const auto& item : j) {
@@ -249,9 +263,7 @@ void BuyOutcomeTracker::save_pending_locked() const {
     if (!p.llm_thought.empty()) o["llm_thought"] = p.llm_thought;
     arr.push_back(o);
   }
-  std::ofstream out(pending_path_, std::ios::trunc);
-  out << arr.dump(2);
-  out.flush();
+  bot::util::write_json_atomic(pending_path_, arr);
 }
 
 BuyOutcomeTracker::BuyOutcomeTracker(std::string csv_path,
@@ -266,6 +278,12 @@ BuyOutcomeTracker::BuyOutcomeTracker(std::string csv_path,
                                : check_after_end_grace_sec),
       abandon_after_sec_(abandon_after_sec < 60 ? 864000 : abandon_after_sec),
       risk_engine_(risk) {
+  // Advisory single-writer lock. If another process already holds it we log
+  // and continue anyway (file IO still guarded by our in-process mutex);
+  // atomic rename keeps individual writes safe, only the cross-process
+  // ordering of wins/resolved counters would be undefined.
+  writer_lock_ = std::make_unique<bot::util::ProcessLock>(stats_path_ + ".lock");
+
   gate_enabled_ = env_bool("BUY_OUTCOME_WIN_RATE_GATE", false);
   gate_min_win_rate_ =
       std::clamp(env_double("BUY_OUTCOME_MIN_WIN_RATE", 0.55), 0.0, 1.0);

@@ -2,11 +2,13 @@
 
 #include "polymarket_client.hpp"
 #include "types.hpp"
+#include "util/process_lock.hpp"
 
 #include <cstdint>
 
 class RiskEngine;
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -99,4 +101,5 @@ class BuyOutcomeTracker {
   int gate_min_resolved_ = 8;
   int gate_lookback_ = 30;
   RiskEngine* risk_engine_ = nullptr;
+  std::unique_ptr<bot::util::ProcessLock> writer_lock_;
 };

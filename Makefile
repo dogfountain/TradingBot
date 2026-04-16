@@ -13,7 +13,7 @@ LDFLAGS ?= $(shell curl-config --libs 2>/dev/null || echo -lcurl) -lcrypto
 endif
 
 # Makefile build: no FTXUI; compile tui_stub instead of tui.cpp (CMake has full UI).
-SRCS := $(filter-out src/tui.cpp,$(wildcard src/*.cpp))
+SRCS := $(filter-out src/tui.cpp,$(shell find src -type f -name '*.cpp'))
 
 bot: $(SRCS)
 	$(CXX) $(CXXFLAGS) -o $@ $(SRCS) $(LDFLAGS)

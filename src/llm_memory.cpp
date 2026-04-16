@@ -1,11 +1,14 @@
 #include "llm_memory.hpp"
 
+#include "util/atomic_json.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <string_view>
 
@@ -45,18 +48,22 @@ void append_buy_memory_entry(const std::string& path, std::string question,
   trim_in_place(thought, static_cast<std::size_t>(std::max(1, max_th)));
 
   std::lock_guard<std::mutex> lock(g_llm_memory_mutex);
+
+  // Load existing memory. If the file is CORRUPT, do NOT overwrite — the
+  // side-car copy is already stashed by load_json_safe; skip this append so
+  // the operator can recover. The previous implementation silently reset to
+  // [] which could wipe weeks of context.
   nlohmann::json arr = nlohmann::json::array();
-  {
-    std::ifstream in(path);
-    if (in) {
-      std::string raw((std::istreambuf_iterator<char>(in)),
-                      std::istreambuf_iterator<char>());
-      if (!raw.empty()) {
-        nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
-        if (j.is_array()) arr = std::move(j);
-      }
-    }
+  nlohmann::json loaded;
+  auto r = bot::util::load_json_safe(path, loaded);
+  if (r.corrupt) {
+    std::cerr << "[llm_memory] refusing to append: " << path
+              << " is corrupt (side-car " << r.corrupt_copy_path
+              << "). Resolve the file manually before new memory is kept.\n";
+    return;
   }
+  if (r.ok && loaded.is_array()) arr = std::move(loaded);
+
   nlohmann::json o;
   o["question"] = std::move(question);
   o["thought"] = std::move(thought);
@@ -64,11 +71,10 @@ void append_buy_memory_entry(const std::string& path, std::string question,
   o["outcome"] = yes_outcome_won ? "correct" : "incorrect";
   arr.push_back(std::move(o));
   const int cap = env_int("LLM_BUY_MEMORY_MAX_ENTRIES", 12);
-  while (static_cast<int>(arr.size()) > std::max(1, cap)) arr.erase(arr.begin());
+  while (static_cast<int>(arr.size()) > std::max(1, cap))
+    arr.erase(arr.begin());
 
-  std::ofstream out(path, std::ios::trunc);
-  out << arr.dump(2);
-  out.flush();
+  bot::util::write_json_atomic(path, arr);
 }
 
 std::string load_buy_memory_for_prompt(const std::string& path) {
@@ -77,13 +83,9 @@ std::string load_buy_memory_for_prompt(const std::string& path) {
   const int max_chars = env_int("LLM_BUY_MEMORY_MAX_CHARS_TOTAL", 8000);
 
   std::lock_guard<std::mutex> lock(g_llm_memory_mutex);
-  std::ifstream in(path);
-  if (!in) return {};
-  std::string raw((std::istreambuf_iterator<char>(in)),
-                  std::istreambuf_iterator<char>());
-  if (raw.empty()) return {};
-  nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
-  if (!j.is_array() || j.empty()) return {};
+  nlohmann::json j;
+  auto r = bot::util::load_json_safe(path, j);
+  if (!r.ok || !j.is_array() || j.empty()) return {};
 
   const int n = static_cast<int>(j.size());
   const int start = std::max(0, n - max_entries);
@@ -99,10 +101,11 @@ std::string load_buy_memory_for_prompt(const std::string& path) {
       "calibration and reasoning quality.\n\n";
 
   for (int i = n - 1; i >= start; --i) {
-    if (!j[i].is_object()) continue;
-    const bool won = j[i].value("yes_won", false);
-    const std::string q = j[i].value("question", std::string{});
-    const std::string t = j[i].value("thought", std::string{});
+    const std::size_t idx = static_cast<std::size_t>(i);
+    if (!j[idx].is_object()) continue;
+    const bool won = j[idx].value("yes_won", false);
+    const std::string q = j[idx].value("question", std::string{});
+    const std::string t = j[idx].value("thought", std::string{});
     out += "[";
     out += (won ? "CORRECT — YES won" : "INCORRECT — YES lost");
     out += "]\nQuestion: ";
