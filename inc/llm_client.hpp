@@ -26,10 +26,15 @@ class LLMClient {
   LLMClient(std::string api_key, std::string chat_completions_url,
             std::string model_id = "llama3.2");
 
-  /** Uses full market snapshot + wall time (UTC) + optional Binance spot. */
+  /**
+   * Uses full market snapshot + wall time (UTC) + optional Binance spot.
+   * Optional `buy_memory`: past resolved BUYs (reasoning vs outcome), prepended
+   * to the user message when non-empty.
+   */
   LlmEstimate estimate_probability(
       const MarketSnapshot& market, std::time_t now_utc,
-      const SpotPriceContext& spot = SpotPriceContext{});
+      const SpotPriceContext& spot = SpotPriceContext{},
+      const std::string& buy_memory = {});
 
  private:
   std::string api_key_;

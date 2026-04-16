@@ -23,6 +23,9 @@ std::optional<std::string> binance_usdt_symbol_from_question(
 SpotPriceContext fetch_binance_spot_24h(const std::string& symbol,
                                         CurlHttpClient& http);
 
+/** Lightweight GET /api/v3/ping; throws on transport/HTTP error. */
+void binance_ping_api(CurlHttpClient& http);
+
 /** One fetch per symbol per poll; uses cache_by_symbol. */
 SpotPriceContext spot_for_question(
     const std::string& question,

@@ -8,6 +8,8 @@
 #include <vector>
 
 struct StrategyConfig {
+  /** Notional base for fractional Kelly sizing (replaces bankroll). */
+  double kelly_base_usd = 10000.0;
   double kelly_fraction = 0.25;
   /** Min EV per $1 staked after fees (e.g. 0.05 = 5% edge; article-style pickiness). */
   double min_ev_threshold = 0.05;
@@ -28,8 +30,7 @@ inline double clamp(double v, double lo, double hi) noexcept {
   return v;
 }
 
-Decision decide(double p, double price, double bankroll,
-                const StrategyConfig& cfg) noexcept;
+Decision decide(double p, double price, const StrategyConfig& cfg) noexcept;
 
 struct MarketFilter {
   double min_volume_usd = 1000.0;

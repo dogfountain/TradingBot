@@ -18,8 +18,8 @@ class CsvLogger {
    */
   void log(const MarketSnapshot& market, double price, double p,
            bool cache_hit, bool filter_passed, const Decision& decision,
-           double bankroll, double loss_today, const StrategyConfig& strat,
-           double ttl_sec, const char* skip_reason = nullptr);
+           double loss_today, const StrategyConfig& strat, double ttl_sec,
+           const char* skip_reason = nullptr);
 
  private:
   std::mutex mu_;

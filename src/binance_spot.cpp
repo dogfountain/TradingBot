@@ -56,6 +56,14 @@ std::optional<std::string> binance_usdt_symbol_from_question(
   return std::nullopt;
 }
 
+void binance_ping_api(CurlHttpClient& http) {
+  static const char* k_url = "https://api.binance.com/api/v3/ping";
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.emplace_back("Accept", "application/json");
+  headers.emplace_back("User-Agent", "PolymarketTradingBot/1.0 (binance ping)");
+  http.get(k_url, headers);
+}
+
 SpotPriceContext fetch_binance_spot_24h(const std::string& symbol,
                                       CurlHttpClient& http) {
   SpotPriceContext out;

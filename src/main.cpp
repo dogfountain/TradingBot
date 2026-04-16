@@ -1,6 +1,7 @@
 #include "binance_spot.hpp"
 #include "curl_http_client.hpp"
 #include "llm_client.hpp"
+#include "llm_memory.hpp"
 #include "ollama_launcher.hpp"
 #include "logger.hpp"
 #include "outcome_tracker.hpp"
@@ -144,6 +145,23 @@ double signal_ttl_sec(const MarketSnapshot& m, const Decision& d) noexcept {
   return static_cast<double>(m.expires_at - t);
 }
 
+void tui_sync_outcome_hud(TuiShared* tui, BuyOutcomeTracker* outcomes,
+                          std::string exec_line) {
+  if (!tui) return;
+  BuyOutcomeHud h{};
+  if (outcomes) {
+    h.tracked = true;
+    const OutcomeHudSnapshot s = outcomes->hud_snapshot();
+    h.wins = s.wins;
+    h.resolved = s.resolved;
+    h.pending = s.pending;
+    h.recent_wins = s.recent_wins;
+    h.recent_n = s.recent_n;
+    h.exec_line = std::move(exec_line);
+  }
+  tui_set_buy_outcomes(tui, std::move(h));
+}
+
 void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
                   StrategyConfig& strat, ProbabilityCache& prob_cache,
                   LLMClient* llm, RiskEngine& risk, TradeExecutor& executor,
@@ -151,14 +169,42 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
                   TuiShared* tui, std::atomic<bool>& run, int poll_sec,
                   CurlHttpClient& binance_http, bool binance_spot_enabled) {
   while (run) {
+    if (tui) tui_begin_poll_iteration(tui);
     if (outcomes) outcomes->poll(pm);
+    if (tui) tui_sync_outcome_hud(tui, outcomes, "");
     const std::time_t now = std::time(nullptr);
     std::vector<MarketSnapshot> markets;
     try {
+      const auto t_pm = std::chrono::steady_clock::now();
       markets = pm.get_active_markets(filter);
+      const int poly_ms = static_cast<int>(
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - t_pm)
+              .count());
+      if (tui) {
+        tui_set_polymarket_ping(tui, true, poly_ms);
+        if (binance_spot_enabled) {
+          const auto t_bn = std::chrono::steady_clock::now();
+          try {
+            binance_ping_api(binance_http);
+            const int bn_ms = static_cast<int>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t_bn)
+                    .count());
+            tui_set_binance_ping(tui, true, true, bn_ms);
+          } catch (...) {
+            tui_set_binance_ping(tui, true, false, 0);
+          }
+        } else {
+          tui_set_binance_ping(tui, false, false, 0);
+        }
+      }
     } catch (const std::exception& e) {
       if (tui) {
+        tui_set_polymarket_ping(tui, false, 0);
         tui_set_poll_error(tui, e.what());
+        tui_sync_outcome_hud(tui, outcomes, "");
+        tui_begin_poll_sleep(tui, poll_sec);
       } else {
         std::cerr << "Polymarket fetch error: " << e.what() << "\n";
       }
@@ -183,6 +229,15 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
           markets.end());
     }
     if (tui) tui_on_poll_started(tui, markets.size());
+
+    std::string buy_memory;
+    if (llm && env_bool("LLM_BUY_MEMORY_ENABLE", true)) {
+      std::string mem_path =
+          llm_memory_path_from_csv(std::string(env_or("BUY_OUTCOME_CSV", "buy_outcomes.csv")));
+      const char* mp = std::getenv("LLM_BUY_MEMORY_PATH");
+      if (mp && mp[0]) mem_path = mp;
+      buy_memory = load_buy_memory_for_prompt(mem_path);
+    }
 
     const bool skip_low_conf = env_bool("LLM_SKIP_LOW_CONFIDENCE", true);
     const int scan_top_buys = env_int("SCAN_TOP_BUYS_PER_POLL", 0);
@@ -211,10 +266,9 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       const bool filter_passed = should_query_llm(market, filter, now);
       if (show_rejected && !filter_passed) {
         const Decision d = Decision::skip();
-        logger.log(market, price, price, false, false, d, risk.get_bankroll(),
-                   risk.get_loss_today_usd(), strat, signal_ttl_sec(market, d));
+        logger.log(market, price, price, false, false, d, risk.get_loss_today_usd(),
+                   strat, signal_ttl_sec(market, d));
         tui_push_log(tui, market, price, price, false, false, d,
-                     risk.get_bankroll(), risk.get_loss_today_usd(),
                      signal_ttl_sec(market, d), "— (pre-filter)");
         continue;
       }
@@ -230,7 +284,8 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       } else if (llm) {
         const SpotPriceContext spot = spot_for_question(
             market.question, binance_cache, binance_http, binance_spot_enabled);
-        LlmEstimate est = llm->estimate_probability(market, now, spot);
+        LlmEstimate est =
+            llm->estimate_probability(market, now, spot, buy_memory);
         p = est.p;
         llm_excerpt = std::move(est.raw);
         conf = est.confidence;
@@ -247,11 +302,12 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
         if (p > 1.0) p = 1.0;
       }
 
-      Decision decision = decide(p, price, risk.get_bankroll(), strat);
+      Decision decision = decide(p, price, strat);
       const char* skip_reason = nullptr;
 
       if (skip_low_conf && !cache_hit && llm &&
-          conf == LlmConfidence::Low) {
+          conf == LlmConfidence::Low &&
+          decision.action == Decision::Action::BUY) {
         decision = Decision::skip_with_ev(decision.ev);
         skip_reason = "low_confidence";
       }
@@ -267,11 +323,10 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       if (log_each_market_as_done) {
         const Work& w = work.back();
         logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
-                   w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
-                   strat, signal_ttl_sec(w.market, w.decision), w.skip_reason);
+                   w.decision, risk.get_loss_today_usd(), strat,
+                   signal_ttl_sec(w.market, w.decision), w.skip_reason);
         tui_push_log(tui, w.market, w.price, w.p, w.cache_hit, w.filter_passed,
-                     w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
-                     signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
+                     w.decision, signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
                      w.skip_reason ? std::string_view(w.skip_reason)
                                    : std::string_view());
       }
@@ -327,25 +382,50 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
         std::cerr << line << "\n";
     }
 
+    int n_buy_for_exec = 0;
+    int n_risk_blocked = 0;
+    int n_executed = 0;
     for (auto& w : work) {
       if (!log_each_market_as_done) {
         logger.log(w.market, w.price, w.p, w.cache_hit, w.filter_passed,
-                   w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
-                   strat, signal_ttl_sec(w.market, w.decision), w.skip_reason);
+                   w.decision, risk.get_loss_today_usd(), strat,
+                   signal_ttl_sec(w.market, w.decision), w.skip_reason);
         tui_push_log(tui, w.market, w.price, w.p, w.cache_hit, w.filter_passed,
-                     w.decision, risk.get_bankroll(), risk.get_loss_today_usd(),
-                     signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
+                     w.decision, signal_ttl_sec(w.market, w.decision), w.llm_excerpt,
                      w.skip_reason ? std::string_view(w.skip_reason)
                                    : std::string_view());
       }
 
       if (w.decision.action != Decision::Action::BUY) continue;
-      if (outcomes) outcomes->record_buy(w.market, w.decision, w.price);
-      if (!risk.can_execute(w.market.id, w.decision)) continue;
+      ++n_buy_for_exec;
+      if (!risk.can_execute(w.market.id, w.decision)) {
+        ++n_risk_blocked;
+        continue;
+      }
       if (!executor.execute(w.market.id, w.decision, w.price)) continue;
       risk.record_trade(w.market.id, w.decision, 0.0);
+      if (outcomes)
+        outcomes->record_buy(w.market, w.decision, w.price, w.llm_excerpt);
+      ++n_executed;
+      if (tui && outcomes)
+        tui_sync_outcome_hud(tui, outcomes, "");
     }
 
+    if (tui) {
+      std::string exec;
+      if (n_buy_for_exec > 0) {
+        std::ostringstream ex;
+        ex << "Executed (paper/risk)  " << n_executed << " / " << n_buy_for_exec;
+        if (n_risk_blocked > 0) {
+          ex << "  ·  " << n_risk_blocked
+             << " skipped (RISK_* limits vs position size)";
+        }
+        exec = ex.str();
+      }
+      tui_sync_outcome_hud(tui, outcomes, std::move(exec));
+    }
+
+    if (tui) tui_begin_poll_sleep(tui, poll_sec);
     for (int i = 0; i < poll_sec * 10 && run; ++i)
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
@@ -393,6 +473,7 @@ int main() {
   strat.max_bet_size_usd = env_double("STRATEGY_MAX_BET_USD", strat.max_bet_size_usd);
   strat.fee_rate = env_double("STRATEGY_FEE_RATE", strat.fee_rate);
   strat.max_raw_kelly = env_double("STRATEGY_MAX_RAW_KELLY", strat.max_raw_kelly);
+  strat.kelly_base_usd = env_double("STRATEGY_KELLY_BASE_USD", strat.kelly_base_usd);
 
   MarketFilter filter;
   filter.min_volume_usd = env_double("FILTER_MIN_VOLUME_USD", filter.min_volume_usd);
@@ -404,8 +485,6 @@ int main() {
   collect_csv_tokens("FILTER_QUESTION_EXCLUDE", filter.question_exclude_any);
 
   RiskConfig risk_cfg;
-  risk_cfg.initial_bankroll_usd =
-      env_double("RISK_INITIAL_BANKROLL_USD", risk_cfg.initial_bankroll_usd);
   risk_cfg.max_exposure_per_market_usd =
       env_double("RISK_MAX_EXPOSURE_PER_MARKET_USD",
                  risk_cfg.max_exposure_per_market_usd);
@@ -460,10 +539,10 @@ int main() {
     const int abandon = env_int("OUTCOME_ABANDON_AFTER_SEC", 864000);
     outcomes = std::make_unique<BuyOutcomeTracker>(buy_outcome_csv,
                                                    buy_outcome_pending, grace,
-                                                   abandon);
+                                                   abandon, &risk);
   }
 
-  const int poll_sec = env_int("POLL_INTERVAL_SEC", 60);
+  const int poll_sec = env_int("POLL_INTERVAL_SEC", 10);
   const bool binance_spot_enabled = env_bool("BINANCE_SPOT_ENABLE", true);
   CurlHttpClient binance_http;
 
@@ -494,10 +573,6 @@ int main() {
           "LLM: OFF — set LOCAL_LLM=1 (Ollama) or USE_LLM=0 (see .env)";
     } else {
       tui.llm_banner = "LLM: disabled (USE_LLM=0)";
-    }
-    if (outcomes) {
-      tui.outcome_stats_path = outcome_stats_path_from_csv(buy_outcome_csv);
-      tui.outcome_pending_path = buy_outcome_pending;
     }
     std::thread worker([&]() {
       run_bot_loop(pm, filter, strat, prob_cache, llm.get(), risk, executor,

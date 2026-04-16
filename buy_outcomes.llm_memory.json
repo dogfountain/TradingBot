@@ -1,0 +1,38 @@
+[
+  {
+    "outcome": "incorrect",
+    "question": "Dogecoin Up or Down - March 24, 2:45PM-3:00PM ET",
+    "thought": "AGREE_WITH_YES:\n- The order book is relatively volatile near the signal time, which could result in a YES resolution.\n- Market makers may adjust their quotes quickly around the signal time, influencing prices and potentially leading to a YES outcome.\n- High liquidity indicates that market participants are actively involved and prepared for potential price movements.\n- Momentum indicators show an uptrend for Dogecoin, suggesting a potential upward movement before the deadline.\n\n- \n\nAGAINST_YES:\n- The 24-hour price change is a negative one (-2.445%), which could be a headwind for any short-term prediction.\n- Volume and open interest remain low, indicating less participation from market participants.\n- Momentum indicators also display a bearish bias for Dogecoin, suggesting a potential drop in price.\n\n- (none)\n\nSENTIMENT: bullish\n\nCONFIDENCE: high\n\nP(YES): 0.42",
+    "yes_won": false
+  },
+  {
+    "outcome": "incorrect",
+    "question": "BNB Up or Down - March 24, 2:55PM-3:00PM ET",
+    "thought": "AGREE_WITH YES:\n- Momentum: The BNB price has been declining over the past week.\n- Time left: Only 97 seconds until resolution ends, which may lead to increased volatility.\n- Liquidity: The market is liquid with a high volume and open interest.\n\n- \n\nAGAINST YES:\n- Fundamental analysis: The overall sentiment around Binance coins might indicate a trend reversal.\n- Recent news: There may be new updates or announcements that would affect the price of BNB.\n\n- (none)\n\nSENTIMENT: bullish\n\nCONFIDENCE: medium\n\nP(YES): 0.42",
+    "yes_won": false
+  },
+  {
+    "outcome": "correct",
+    "question": "XRP Up or Down - March 24, 3:00PM-3:05PM ET",
+    "thought": "AGREE_WITH_YES:\n- Momentum indicators are favoring a downward trend in XRP.\n- Liquidity is relatively low at this time, potentially impacting price movements.\n- The time left until resolution (2 minutes) might limit volatility in either direction.\n \n\nAGAINST YES:\n- Historical trend has shown more upsides for XRP.\n- Order book prices have already implied that there's some buyer support but no strong seller presence indicated.\n \nSENTIMENT: mixed\n\nCONFIDENCE: medium\n\nP(YES): 0.580000",
+    "yes_won": true
+  },
+  {
+    "outcome": "correct",
+    "question": "Bitcoin Up or Down - March 25, 2:25AM-2:30AM ET",
+    "thought": "AGREE_WITH_YES:\n- Liquidity is relatively low at 1161.54 USD in volume over the past 24 hours, potentially limiting price movements before resolution.\n- Recent news: Bitcoin experienced a 1.2310% increase in its 24-hour change, indicating market volatility and potential for increased uncertainty as the signal time approaches.\n\nAGAINST_YES:\n- Fundamental analysis indicates recent growth may have limited upside momentum since the last confirmation.\n- Market liquidity indicators point towards a generally bearish bias due to the 24-hour price change.\n\nSENTIMENT: neutral\n\nCONFIDENCE: medium\n\nP(YES): 0.535000",
+    "yes_won": true
+  },
+  {
+    "outcome": "correct",
+    "question": "Solana Up or Down - March 25, 2:25AM-2:30AM ET",
+    "thought": "AGREE_WITH_YES:\n- Momentum indicators are favoring an upward trend in Solana.\n- High liquidity indicates that market participants are actively involved and prepared for potential price movements.\n- The time left until resolution (5 seconds) should reduce volatility.\n\n- (none)\n\nAGAINST_YES:\n- Historical trend has shown more downsides for Solana.\n- Order book prices have already implied a seller presence, which could impact the price movement.\n\nSENTIMENT: mixed\n\nCONFIDENCE: medium\n\nP(YES): 0.57",
+    "yes_won": true
+  },
+  {
+    "outcome": "incorrect",
+    "question": "BNB Up or Down - March 25, 2:35AM-2:40AM ET",
+    "thought": "AGREE_WITH_YES:\n- Time-to-resolution is relatively short (341 seconds), which could result in higher volatility and a YES outcome.\n- Liquidity is low at this time, potentially impacting price movements.\n\n-\n \nCONFIDENCE: medium\n\nP(YES): 0.58",
+    "yes_won": false
+  }
+]

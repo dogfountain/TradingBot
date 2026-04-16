@@ -36,6 +36,7 @@ set(BOT_SOURCES
   src/polymarket_builder_auth.cpp
   src/polymarket_client.cpp
   src/llm_client.cpp
+  src/llm_memory.cpp
   src/probability_cache.cpp
   src/strategy.cpp
   src/risk_engine.cpp

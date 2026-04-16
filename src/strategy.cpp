@@ -4,8 +4,7 @@
 #include <cmath>
 #include <string>
 
-Decision decide(double p, double price, double bankroll,
-                const StrategyConfig& cfg) noexcept {
+Decision decide(double p, double price, const StrategyConfig& cfg) noexcept {
   p = clamp(p, 0.0, 1.0);
   price = clamp(price, 0.001, 0.999);
   const double win_payout = (1.0 - price) * (1.0 - cfg.fee_rate);
@@ -17,7 +16,7 @@ Decision decide(double p, double price, double bankroll,
   const double b = win_payout / loss_payout;
   double f_kelly = clamp((p * b - (1.0 - p)) / b, 0.0, cfg.max_raw_kelly);
   const double f = clamp(f_kelly * cfg.kelly_fraction, 0.0, 1.0);
-  double pos = bankroll * f;
+  double pos = cfg.kelly_base_usd * f;
   if (pos < cfg.min_bet_size_usd) return Decision::skip_with_ev(ev);
   pos = std::min(pos, cfg.max_bet_size_usd);
   double lr = 0.0;
@@ -25,7 +24,7 @@ Decision decide(double p, double price, double bankroll,
     lr = p * std::log(1.0 + (win_payout / price) * f) +
          (1.0 - p) * std::log(1.0 - f);
   }
-  return {Decision::Action::BUY, pos, 0.0, ev, f, lr, std::time(nullptr)};
+  return {Decision::Action::BUY, pos, ev, f, lr, std::time(nullptr)};
 }
 
 namespace {

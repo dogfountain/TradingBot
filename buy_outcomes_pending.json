@@ -1,90 +1,82 @@
 [
   {
+    "entry_stake_usd": 298.14471243042686,
+    "entry_yes_price": 0.45,
+    "expires_at": 1774422300,
+    "llm_thought": "AGREE_WITH.YES:\n- The signal time falls within the open interest timeframe (+ high volume).\n- Momentum indicators are showing an upward trend in Dogecoin, suggesting a potential upward movement before the deadline.\n \n\nAGAINST_YES:\n- Low liquidity at this time (+ low open interest), which could limit price movements.\n- Price history has shown more volatility on the downside, favoring NO.\n\nSENTIMENT: bullish\n\nCONFIDENCE: medium\n\nP(YES): 0.520000",
+    "market_id": "1700532",
+    "question": "Dogecoin Up or Down - March 25, 3:00AM-3:05AM ET",
+    "signal_id": 9,
+    "signal_time": 1774422107
+  },
+  {
+    "entry_stake_usd": 328.0612244897956,
     "entry_yes_price": 0.5,
-    "expires_at": 1774284300,
-    "market_id": "1684031",
-    "question": "XRP Up or Down - March 23, 12:40PM-12:45PM ET",
-    "signal_id": 33,
-    "signal_time": 1774283717
+    "expires_at": 1774422300,
+    "llm_thought": "--- PAST BUY SIGNAL ANALYSIS ---\n\n\nQuestion: Solana Up or Down - March 25, 2:25AM-2:30AM ET\n\nAGREE_WITH_YES:\n- Momentum indicators are favoring an upward trend in Solana.\n- High liquidity indicates that market participants are actively involved and prepared for potential price movements.\n- The time left until resolution (5 seconds) should reduce volatility.\n\nAGAINST_YES:\n- Historical trend has shown more downsides for Solana.\n- Order book prices have already implied a seller presence, which could impact the price movement.\n\nSENTIMENT: bullish\n\nCONFIDENCE: high\n\nP(YES): 0.57",
+    "market_id": "1700535",
+    "question": "Hyperliquid Up or Down - March 25, 3:00AM-3:05AM ET",
+    "signal_id": 10,
+    "signal_time": 1774422115
   },
   {
-    "entry_yes_price": 0.525,
-    "expires_at": 1774284300,
-    "market_id": "1683955",
-    "question": "Solana Up or Down - March 23, 12:30PM-12:45PM ET",
-    "signal_id": 34,
-    "signal_time": 1774283722
-  },
-  {
+    "entry_stake_usd": 479.59183673469374,
     "entry_yes_price": 0.5,
-    "expires_at": 1774284300,
-    "market_id": "1684034",
-    "question": "BNB Up or Down - March 23, 12:40PM-12:45PM ET",
-    "signal_id": 35,
-    "signal_time": 1774283749
+    "expires_at": 1774378800,
+    "llm_thought": "AGREE_WITH_YES:\n- Momentum: the market is leaning towards YES before resolution time.\n- Current order-book prices are relatively close to implied probabilities (yes_price and no_price) indicating low uncertainty.\n- Time left until resolution is short, which may indicate a stronger likelihood of YES resolving TRUE.\n\n- (none)\n\nAGAINST_YES:\n- High liquidity might overreact to the market's sentiment, potentially inflating yes_price above fundamental value.\n- Recent NO price (implied P(NO)): 0.500000 indicates some level of confidence in outcome contrary to expected bullish momentum.\n- Volume is low compared to open interests.\n\n\n\nSENTIMENT: neutral\n\nCONFIDENCE: medium\nP(YES): 0.60",
+    "market_id": "1699342",
+    "question": "Map 2: Odd/Even Total Kills?",
+    "signal_id": 3,
+    "signal_time": 1774378854
   },
   {
-    "entry_yes_price": 0.57,
-    "expires_at": 1774284300,
-    "market_id": "1683962",
-    "question": "BNB Up or Down - March 23, 12:30PM-12:45PM ET",
-    "signal_id": 36,
-    "signal_time": 1774283781
+    "entry_stake_usd": 458.97753040610166,
+    "entry_yes_price": 0.505,
+    "expires_at": 1774422000,
+    "llm_thought": "AGREE_WITH_YES:\n- The order book prices from Binance indicate a strong seller presence near the signal time.\n- Time left is very short (1 second) which may lead to decreased volatility and impact price movements.\n\n-\n\nCONFIDENCE: medium\n\nP(YES): 0.60",
+    "market_id": "1713096",
+    "question": "Ethereum above 2,110 on March 25, 3AM ET?",
+    "signal_id": 4,
+    "signal_time": 1774422006
   },
   {
-    "entry_yes_price": 0.775,
-    "expires_at": 1774284300,
-    "market_id": "1683958",
-    "question": "XRP Up or Down - March 23, 12:30PM-12:45PM ET",
-    "signal_id": 37,
-    "signal_time": 1774283836
+    "entry_stake_usd": 328.0612244897956,
+    "entry_yes_price": 0.5,
+    "expires_at": 1774422000,
+    "llm_thought": "AGREE_WITH_YES:\n- Momentum indicators are favoring an upward trend in Counter-Strike: Just Swing vs Last Bullet.\n- High liquidity indicates that market participants are actively involved and prepared for potential price movements.\n- The time left until resolution (1 second) may be too short to accommodate significant volatility.\n\nAGAINST YES:\n- Historical trend has shown mixed results for this type of match-up.\n- The high stakes involved in professional matches might lead to overconfidence from investors, altering expectation\n- Order book prices indicate a split interest among players and teams.\n\nSENTIMENT: neutral\n\nCONFIDENCE: medium\n\nP(YES): 0.57",
+    "market_id": "1708618",
+    "question": "Counter-Strike: Just Swing vs Last Bullet - Map 1 Winner",
+    "signal_id": 5,
+    "signal_time": 1774422058
   },
   {
-    "entry_yes_price": 0.53,
-    "expires_at": 1774284300,
-    "market_id": "1684035",
-    "question": "Solana Up or Down - March 23, 12:40PM-12:45PM ET",
-    "signal_id": 38,
-    "signal_time": 1774283904
+    "entry_stake_usd": 283.288213244481,
+    "entry_yes_price": 0.51,
+    "expires_at": 1774422000,
+    "llm_thought": "AGREE_WITH_YES:\n- The question time frame seems appropriate for market movements related to high liquidity for cryptocurrencies like Bitcoin.\n- Given that Bitcoin's price has seen a significant volatility change in the 24-hour period, current Binance spot data shows recent positive trend from yesterday and price has made an increase of 2.686% during the last hour at close.\n\n- \n\nCONFIDENCE: medium\n\nP(YES): 0.57",
+    "market_id": "1713085",
+    "question": "Bitcoin above 69,200 on March 25, 3AM ET?",
+    "signal_id": 6,
+    "signal_time": 1774422060
   },
   {
-    "entry_yes_price": 0.775,
-    "expires_at": 1774284300,
-    "market_id": "1683957",
-    "question": "Dogecoin Up or Down - March 23, 12:30PM-12:45PM ET",
-    "signal_id": 39,
-    "signal_time": 1774283944
-  },
-  {
+    "entry_stake_usd": 289.28571428571405,
     "entry_yes_price": 0.52,
-    "expires_at": 1774284600,
-    "market_id": "1684053",
-    "question": "XRP Up or Down - March 23, 12:45PM-12:50PM ET",
-    "signal_id": 40,
-    "signal_time": 1774284018
+    "expires_at": 1774422000,
+    "llm_thought": "AGREE_WITH_YES:\n- The cryptocurrency's recent price change is positive (+0.686%), which could indicate an upward movement.\n- Recent news: Bitcoin experienced a sudden surge in market momentum, suggesting potential upward pressure.\n- Momentum indicators display a bullish bias for Bitcoin, indicating a potential upward trend.\n\n- (none)\n\nSENTIMENT: bullish\n\nCONFIDENCE: medium\n\nP(YES): 0.580000",
+    "market_id": "1713087",
+    "question": "Bitcoin above 70,000 on March 25, 3AM ET?",
+    "signal_id": 7,
+    "signal_time": 1774422061
   },
   {
-    "entry_yes_price": 0.405,
-    "expires_at": 1774206000,
-    "market_id": "1544292",
-    "question": "Spread: Cuiabá EC (-1.5)",
-    "signal_id": 17,
-    "signal_time": 1774205550
-  },
-  {
+    "entry_stake_usd": 328.0612244897956,
     "entry_yes_price": 0.5,
-    "expires_at": 1774206000,
-    "market_id": "1544294",
-    "question": "Spread: Clube Náutico Capibaribe (-2.5)",
-    "signal_id": 20,
-    "signal_time": 1774205634
-  },
-  {
-    "entry_yes_price": 0.515,
-    "expires_at": 1774284600,
-    "market_id": "1684052",
-    "question": "Ethereum Up or Down - March 23, 12:45PM-12:50PM ET",
-    "signal_id": 41,
-    "signal_time": 1774284281
+    "expires_at": 1774422000,
+    "llm_thought": "--- Calibration ---\nFor every past trade we bought YES; after resolution, YES either won or lost.\nLearn from mistakes and reinforce good analysis. Each new market is independent — do not copy old P(YES) numbers; use this only for calibration and reasoning quality.\n\n[INCORRECT — YES lost]\nQuestion: BNB Up or Down - March 25, 2:35AM-2:40AM ET\nYour reasoning:\nAGREE_WITH_YES:\n- Time-to-resolution is relatively short (341 seconds), which could result in higher volatility and a YES outcome.\n- Liquidity is low at this time, potentially impacting price movements.\n\n-\n \nCONFIDENCE: medium\n\nP(YES): 0.58\n---\n[CORRECT — YES won]\nQuestion: Solana Up or Down - March 25, 2:25AM-2:30AM ET\nYour reasoning:\nAGREE_WITH_YES:\n- Momentum indicators are favoring an upward trend in Solana.\n- High liquidity indicates that market participants are actively involved and prepared for potential price movements.\n- The time left until resolution (5 seconds) should reduce volatility.\n\n- (none)\n\nAGAINST_YES:\n- Historical trend has shown more downsides for Solana.\n- Order book prices have already implied a seller presence, which could impact the price movement.\n\nSENTIMENT: mixed\n\nCONFIDENCE: medium\n\nP(YES): 0.57\n---\n[CORRECT — YES won]\nQuestion: Bitcoin Up or Down - March 25, 2:25AM-2:30AM ET\nYour reasoning:\nAGREEWITH_YES:\n- Liquidity is relatively low at 1161.54 USD in volume over the past 24 hours, potentially limiting price movements before resolution.\n- Recent news: Bitcoin experienced a 1.2310% increase",
+    "market_id": "1708622",
+    "question": "Map 1: Odd/Even Total Kills?",
+    "signal_id": 8,
+    "signal_time": 1774422089
   }
 ]

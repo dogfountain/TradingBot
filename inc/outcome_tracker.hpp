@@ -4,13 +4,15 @@
 #include "types.hpp"
 
 #include <cstdint>
+
+class RiskEngine;
 #include <deque>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
-/** Path for `*.stats.json` next to `BUY_OUTCOME_CSV` (used by TUI + tracker). */
+/** Path for `*.stats.json` next to `BUY_OUTCOME_CSV`. */
 inline std::string outcome_stats_path_from_csv(
     const std::string& buy_outcome_csv_path) {
   constexpr std::string_view suf = ".csv";
@@ -24,26 +26,34 @@ inline std::string outcome_stats_path_from_csv(
   return buy_outcome_csv_path + ".stats.json";
 }
 
+/** Snapshot for TUI (live; no disk read). */
+struct OutcomeHudSnapshot {
+  int wins = 0;
+  int resolved = 0;
+  int pending = 0;
+  int recent_wins = 0;
+  int recent_n = 0;
+};
+
 /**
- * Queues BUY signals, polls Gamma after endDate, appends a CSV with win/loss
- * vs outcome index 0 (same side as yes_price / Kelly BUY).
+ * Tracks YES-side BUYs: pending queue until Gamma reports resolution, CSV audit
+ * log, JSON stats + rolling window for the win-rate gate, optional LLM memory.
  */
 class BuyOutcomeTracker {
  public:
   BuyOutcomeTracker(std::string csv_path, std::string pending_path,
-                    int check_after_end_grace_sec, int abandon_after_sec);
+                    int check_after_end_grace_sec, int abandon_after_sec,
+                    RiskEngine* risk = nullptr);
 
   void record_buy(const MarketSnapshot& market, const Decision& decision,
-                  double yes_price);
+                  double yes_price, std::string llm_thought = {});
 
+  /** Resolution poll (call once per bot iteration, before new signals). */
   void poll(const PolymarketClient& pm);
 
-  /**
-   * When the gate is on: require rolling win rate over the last
-   * `gate_lookback_` resolved outcomes (not all-time) to be >= `gate_min_win_rate_`
-   * once there are at least `gate_min_resolved_` samples in that window.
-   */
   bool allows_buy() const;
+
+  OutcomeHudSnapshot hud_snapshot() const;
 
  private:
   struct Pending {
@@ -53,17 +63,24 @@ class BuyOutcomeTracker {
     std::int64_t signal_time = 0;
     std::int64_t expires_at = 0;
     double entry_yes_price = 0.0;
+    double entry_stake_usd = 0.0;
+    std::string llm_thought;
   };
 
   static std::int64_t effective_expires(const Pending& p);
 
-  void ensure_stats_file();
+  void ensure_csv_header();
   void ensure_pending_file();
-  void reconcile_stats_from_csv_tail();
-  void load_pending();
-  void save_pending() const;
-  void load_stats();
-  void save_stats();
+  void ensure_stats_file();
+
+  /** CSV rows are authoritative for wins / resolved / recent window when present. */
+  void rebuild_ledger_from_csv_locked();
+  void load_ledger_from_stats_json_locked();
+  void load_ledger_on_startup();
+  void persist_stats_locked();
+
+  void load_pending_locked();
+  void save_pending_locked() const;
 
   std::string csv_path_;
   std::string pending_path_;
@@ -76,11 +93,10 @@ class BuyOutcomeTracker {
   std::vector<Pending> pending_;
   mutable std::mutex mu_;
 
-  /** Last N resolved outcomes (1 = win, 0 = loss), newest at back. */
   std::deque<std::uint8_t> recent_resolved_wins_;
-  /** When true, can block BUYs from a low rolling win rate (often stops all trades). */
   bool gate_enabled_ = false;
   double gate_min_win_rate_ = 0.55;
   int gate_min_resolved_ = 8;
   int gate_lookback_ = 30;
+  RiskEngine* risk_engine_ = nullptr;
 };

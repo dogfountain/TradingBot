@@ -39,9 +39,13 @@ std::string format_iso_utc(std::time_t t) {
 }
 
 std::string build_rich_prompt(const MarketSnapshot& m, std::time_t now_utc,
-                              const SpotPriceContext& spot) {
+                              const SpotPriceContext& spot,
+                              const std::string& buy_memory_prefix) {
   std::ostringstream o;
   o << std::fixed;
+  if (!buy_memory_prefix.empty()) {
+    o << buy_memory_prefix << "\n\n";
+  }
   o << "You estimate the probability that a prediction-market YES outcome "
        "resolves TRUE (wins).\n\n"
        "Use every field below. Time-to-resolution and liquidity affect how "
@@ -266,8 +270,10 @@ LLMClient::LLMClient(std::string api_key, std::string chat_completions_url,
 
 LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
                                             std::time_t now_utc,
-                                            const SpotPriceContext& spot) {
-  const std::string user = build_rich_prompt(market, now_utc, spot);
+                                            const SpotPriceContext& spot,
+                                            const std::string& buy_memory) {
+  const std::string user =
+      build_rich_prompt(market, now_utc, spot, buy_memory);
   const double price = market.yes_price;
 
   try {

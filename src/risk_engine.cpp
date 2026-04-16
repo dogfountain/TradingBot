@@ -3,9 +3,7 @@
 #include <ctime>
 
 RiskEngine::RiskEngine(const RiskConfig& config)
-    : config_(config),
-      current_bankroll_(config.initial_bankroll_usd),
-      today_start_(std::time(nullptr)) {}
+    : config_(config), today_start_(std::time(nullptr)) {}
 
 void RiskEngine::maybe_reset_daily_counters() {
   const std::time_t now = std::time(nullptr);
@@ -33,7 +31,12 @@ void RiskEngine::record_trade(const std::string& market_id,
   open_positions_.insert(market_id);
   ++trades_today_;
   if (pnl < 0.0) loss_today_usd_ += -pnl;
-  current_bankroll_ += pnl;
+}
+
+void RiskEngine::record_settlement(const std::string& market_id,
+                                   double pnl_usd) {
+  open_positions_.erase(market_id);
+  if (pnl_usd < 0.0) loss_today_usd_ += -pnl_usd;
 }
 
 void RiskEngine::close_position(const std::string& market_id) {

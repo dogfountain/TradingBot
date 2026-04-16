@@ -117,11 +117,9 @@ def fmt_ts(s: str) -> str:
 class Summary:
     rows: int
     buys: int
-    holds: int
     skips: int
     cache_hits: int
     filter_pass: int
-    last_bankroll: str
     last_loss: str
     last_ev: str
 
@@ -139,11 +137,9 @@ def summarize(rows: list[dict[str, str]]) -> Summary:
     return Summary(
         rows=len(rows),
         buys=act.get("BUY", 0),
-        holds=act.get("HOLD", 0),
         skips=skip_like,
         cache_hits=ch,
         filter_pass=fp,
-        last_bankroll=last.get("bankroll", "—"),
         last_loss=last.get("loss_today", "—"),
         last_ev=last.get("ev", "—"),
     )
@@ -209,9 +205,6 @@ class BotTui(App):
         width: 36;
         min-width: 28;
     }
-    #spark-bank {
-        color: #78e2a8;
-    }
     #spark-ev {
         color: #f9d65c;
     }
@@ -266,8 +259,6 @@ class BotTui(App):
                 with ScrollableContainer(id="table-scroll"):
                     yield DataTable(zebra_stripes=True, cursor_type="row", id="sig-table")
             with Vertical(id="spark-col", classes="panel"):
-                yield Static("◆ Bankroll (tail)", classes="panel-title")
-                yield Static("", id="spark-bank")
                 yield Static("◆ EV (tail)", classes="panel-title")
                 yield Static("", id="spark-ev")
         yield Footer()
@@ -281,7 +272,6 @@ class BotTui(App):
             "p",
             "EV",
             "TTL",
-            "Roll",
             "Question",
         )
         self.set_interval(0.4, self._refresh)
@@ -302,7 +292,6 @@ class BotTui(App):
                 "Run the bot with ./scripts/run.sh\n"
                 "so it writes the log file."
             )
-            self.query_one("#spark-bank", Static).update("—")
             self.query_one("#spark-ev", Static).update("—")
             self.query_one("#subtitle", Static).update(
                 f"[dim]log[/] [bold #8bd5ff]{self._csv_path}[/]   "
@@ -312,7 +301,7 @@ class BotTui(App):
             t = self.query_one("#sig-table", DataTable)
             t.clear(columns=True)
             t.add_columns(
-                "Time", "Act", "Price", "p", "EV", "TTL", "Roll", "Question"
+                "Time", "Act", "Price", "p", "EV", "TTL", "Question"
             )
             return
 
@@ -336,9 +325,6 @@ class BotTui(App):
             if (r.get("action") or "").upper() == "BUY"
             and (r.get("market_id") or "") in pending_ids
         )
-        buys_adj = s.buys - buy_in_prog
-        n_stat = buys_adj + s.holds + s.skips
-        buy_r = (buys_adj / n_stat) if n_stat else 0.0
         cache_r = (s.cache_hits / s.rows) if s.rows else 0.0
         bip_note = (
             f"  ([bold #7a8a9e]{buy_in_prog}[/] BUY in-progress)"
@@ -347,15 +333,11 @@ class BotTui(App):
         )
         stats.update(
             f"rows (window) [bold #3fdcee]{s.rows}[/]\n"
-            f"BUY/HOLD/SKIP  [bold #78e2a8]{s.buys}[/]/"
-            f"[bold #f9d65c]{s.holds}[/]/"
+            f"BUY/SKIP       [bold #78e2a8]{s.buys}[/]/"
             f"[bold #7a8a9e]{s.skips}[/]{bip_note}\n"
-            f"BUY share      [bold #78e2a8]{bar_meter(buy_r)}[/] "
-            f"[dim]{100.0 * buy_r:.1f}% (excl. in-progress)[/]\n"
             f"cache hit      [bold #26c9ff]{bar_meter(cache_r)}[/] "
             f"[dim]{s.cache_hits}[/]\n"
             f"filter pass    [bold #7d5fff]{s.filter_pass}[/]\n"
-            f"bankroll       [bold #78e2a8]{fmt_float(s.last_bankroll, 2)}[/]\n"
             f"loss today     [bold #ff8b8b]{fmt_float(s.last_loss, 2)}[/]\n"
             f"last EV        [bold #f9d65c]{fmt_float(s.last_ev, 4)}[/]\n"
             f"log mtime      [dim #8bd5ff]{file_mtime_str(self._csv_path)}[/]"
@@ -367,20 +349,13 @@ class BotTui(App):
             "[dim]r[/] refresh   [dim]q[/] quit ",
         )
 
-        brs: list[float] = []
         evs: list[float] = []
         for r in rows:
-            try:
-                brs.append(float(r.get("bankroll", "nan")))
-            except ValueError:
-                pass
             try:
                 evs.append(float(r.get("ev", "nan")))
             except ValueError:
                 pass
-        brs = [x for x in brs if x == x]  # drop nan
         evs = [x for x in evs if x == x]
-        self.query_one("#spark-bank", Static).update(sparkline(brs))
         self.query_one("#spark-ev", Static).update(sparkline(evs))
 
         t = self.query_one("#sig-table", DataTable)
@@ -413,7 +388,6 @@ class BotTui(App):
                 fmt_float(r.get("p", "0"), 3),
                 fmt_float(r.get("ev", "0"), 4),
                 ttl_cell,
-                fmt_float(r.get("bankroll", "0"), 1),
                 q,
             )
 

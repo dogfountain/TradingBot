@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Offline analytics for Polymarket AI Bot CSV logs (pandas).
-Computes win-rate proxy, average EV, max drawdown (bankroll series),
-Kelly sensitivity columns, LLM cache hit-rate, and filter pass rate.
+Computes win-rate proxy, average EV, LLM cache hit-rate, and filter pass rate.
+(Max drawdown is omitted unless a legacy `bankroll` column exists.)
 """
 
 from __future__ import annotations
