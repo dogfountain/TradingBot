@@ -1,6 +1,7 @@
 #include "llm_client.hpp"
 
 #include "strategy.hpp"
+#include "util/warn_once.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -183,7 +184,8 @@ double extract_probability(const std::string& text, double fallback) {
   auto strip_md = [](std::string s) {
     std::string out;
     out.reserve(s.size());
-    for (unsigned char c : s) {
+    for (char ch : s) {
+      const unsigned char c = static_cast<unsigned char>(ch);
       if (c == '*' || c == '`' || c == '_') continue;
       out += static_cast<char>(c);
     }
@@ -290,16 +292,23 @@ LlmEstimate LLMClient::estimate_probability(const MarketSnapshot& market,
     }
     const std::string res = http_.post(base_url_, body.dump(), headers);
     auto j = nlohmann::json::parse(res, nullptr, false);
-    if (!j.is_object() || !j.contains("choices") ||
-        !j["choices"].is_array() || j["choices"].empty())
+    if (j.is_discarded() || !j.is_object() || !j.contains("choices") ||
+        !j["choices"].is_array() || j["choices"].empty()) {
+      bot::util::warn_once("llm",
+                           "chat completion response missing/invalid choices",
+                           base_url_);
       return {price, "", LlmConfidence::Unknown};
+    }
     const auto& ch = j["choices"][0];
     std::string content =
         ch.value("message", nlohmann::json::object()).value("content", "");
     content = trim_copy(std::move(content));
     return {extract_probability(content, price), content,
             extract_confidence(content)};
-  } catch (...) {
+  } catch (const std::exception& e) {
+    bot::util::warn_once("llm",
+                         std::string("chat completion failed: ") + e.what(),
+                         base_url_);
     return {price, "", LlmConfidence::Unknown};
   }
 }

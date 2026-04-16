@@ -257,7 +257,7 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       const char* skip_reason = nullptr;
     };
 
-    std::unordered_map<std::string, SpotPriceContext> binance_cache;
+    SpotPriceCache binance_cache;
     std::vector<Work> work;
     work.reserve(markets.size());
 

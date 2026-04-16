@@ -1,5 +1,7 @@
 #include "binance_spot.hpp"
 
+#include "util/warn_once.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cctype>
@@ -74,28 +76,52 @@ SpotPriceContext fetch_binance_spot_24h(const std::string& symbol,
   headers.emplace_back("Accept", "application/json");
   headers.emplace_back("User-Agent", "PolymarketTradingBot/1.0 (binance spot)");
   try {
-    const std::string raw = http.get(url, headers);
+    const std::string raw = http_get_with_retry(http, url, headers);
     nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
-    if (!j.is_object()) return out;
+    if (j.is_discarded() || !j.is_object()) {
+      bot::util::warn_once("binance",
+                           "spot ticker response was not valid JSON", symbol);
+      return out;
+    }
     out.last_price_usdt = parse_json_double(j, "lastPrice", 0.0);
     out.change_24h_pct = parse_json_double(j, "priceChangePercent", 0.0);
     out.quote_volume_24h_usdt = parse_json_double(j, "quoteVolume", 0.0);
     if (out.last_price_usdt > 0.0) out.has_data = true;
-  } catch (...) {
+  } catch (const std::exception& e) {
+    bot::util::warn_once("binance",
+                         std::string("spot ticker fetch failed: ") + e.what(),
+                         symbol);
   }
   return out;
 }
 
-SpotPriceContext spot_for_question(
-    const std::string& question,
-    std::unordered_map<std::string, SpotPriceContext>& cache_by_symbol,
-    CurlHttpClient& http, bool enable_binance) {
+std::optional<SpotPriceContext> SpotPriceCache::get(
+    const std::string& symbol) const {
+  std::lock_guard<std::mutex> lk(mu_);
+  const auto it = entries_.find(symbol);
+  if (it == entries_.end()) return std::nullopt;
+  return it->second;
+}
+
+void SpotPriceCache::put(const std::string& symbol,
+                         const SpotPriceContext& ctx) {
+  std::lock_guard<std::mutex> lk(mu_);
+  entries_[symbol] = ctx;
+}
+
+void SpotPriceCache::clear() {
+  std::lock_guard<std::mutex> lk(mu_);
+  entries_.clear();
+}
+
+SpotPriceContext spot_for_question(const std::string& question,
+                                   SpotPriceCache& cache, CurlHttpClient& http,
+                                   bool enable_binance) {
   if (!enable_binance) return {};
   const auto sym = binance_usdt_symbol_from_question(question);
   if (!sym.has_value()) return {};
-  const auto it = cache_by_symbol.find(*sym);
-  if (it != cache_by_symbol.end()) return it->second;
+  if (auto hit = cache.get(*sym); hit.has_value()) return *hit;
   SpotPriceContext ctx = fetch_binance_spot_24h(*sym, http);
-  cache_by_symbol[*sym] = ctx;
+  cache.put(*sym, ctx);
   return ctx;
 }

@@ -1,5 +1,7 @@
 #include "polymarket_client.hpp"
 
+#include "util/warn_once.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <utility>
@@ -164,8 +166,15 @@ std::vector<MarketSnapshot> PolymarketClient::get_active_markets(
       for (const auto& h : bh) page_headers.push_back(h);
     }
 
-    const std::string raw = http_.get(full_url, page_headers);
+    const std::string raw =
+        http_get_with_retry(http_, full_url, page_headers);
     nlohmann::json root = nlohmann::json::parse(raw, nullptr, false);
+    if (root.is_discarded()) {
+      bot::util::warn_once("polymarket",
+                           "markets list: response was not valid JSON",
+                           full_url);
+      break;
+    }
     nlohmann::json arr = nlohmann::json::array();
     if (root.is_array()) {
       arr = root;
@@ -236,33 +245,39 @@ std::string markets_root_url(const std::string& base_url) {
 }
 
 MarketResolution parse_resolution_json(const nlohmann::json& j) {
+  // Only set `found = true` once we have successfully parsed `outcomePrices`
+  // as a usable array. Previously `found` was set unconditionally on entry,
+  // so callers saw "found but unresolved" for every market that had no
+  // outcomePrices field yet.
   MarketResolution r;
-  r.found = true;
   r.closed = j.value("closed", false);
+
   nlohmann::json prices;
-  if (j.contains("outcomePrices")) {
-    if (j["outcomePrices"].is_string()) {
-      try {
-        prices = nlohmann::json::parse(j["outcomePrices"].get<std::string>());
-      } catch (...) {
-        return r;
-      }
-    } else {
-      prices = j["outcomePrices"];
-    }
-  }
-  nlohmann::json outs = nlohmann::json::array();
-  if (j.contains("outcomes")) {
-    if (j["outcomes"].is_string()) {
-      try {
-        outs = nlohmann::json::parse(j["outcomes"].get<std::string>());
-      } catch (...) {
-      }
-    } else {
-      outs = j["outcomes"];
-    }
+  if (!j.contains("outcomePrices")) return r;
+  const auto& op = j["outcomePrices"];
+  if (op.is_string()) {
+    prices = nlohmann::json::parse(op.get<std::string>(), nullptr, false);
+    if (prices.is_discarded()) return r;
+  } else if (op.is_array()) {
+    prices = op;
+  } else {
+    return r;
   }
   if (!prices.is_array() || prices.empty()) return r;
+
+  // Outcomes array is optional (for the label) — don't gate `found` on it.
+  nlohmann::json outs = nlohmann::json::array();
+  if (j.contains("outcomes")) {
+    const auto& oc = j["outcomes"];
+    if (oc.is_string()) {
+      auto parsed = nlohmann::json::parse(oc.get<std::string>(), nullptr, false);
+      if (!parsed.is_discarded() && parsed.is_array()) outs = parsed;
+    } else if (oc.is_array()) {
+      outs = oc;
+    }
+  }
+
+  r.found = true;
   int win = -1;
   for (std::size_t i = 0; i < prices.size(); ++i) {
     double p = 0.0;
@@ -272,6 +287,7 @@ MarketResolution parse_resolution_json(const nlohmann::json& j) {
       try {
         p = std::stod(prices[i].get<std::string>());
       } catch (...) {
+        // leave p = 0 and continue; a malformed entry isn't a win.
       }
     }
     if (p >= 0.995) {
@@ -281,9 +297,9 @@ MarketResolution parse_resolution_json(const nlohmann::json& j) {
   }
   if (win < 0) return r;
   r.winning_outcome_index = win;
-  if (outs.is_array() && win < static_cast<int>(outs.size()) &&
-      outs[win].is_string()) {
-    r.winning_label = outs[win].get<std::string>();
+  const std::size_t wi = static_cast<std::size_t>(win);
+  if (outs.is_array() && wi < outs.size() && outs[wi].is_string()) {
+    r.winning_label = outs[wi].get<std::string>();
   }
   return r;
 }
@@ -314,12 +330,19 @@ std::optional<MarketResolution> PolymarketClient::get_market_resolution(
 
   std::string raw;
   try {
-    raw = http_.get(full_url, headers);
-  } catch (...) {
+    raw = http_get_with_retry(http_, full_url, headers);
+  } catch (const std::exception& e) {
+    bot::util::warn_once("polymarket",
+                         std::string("resolution fetch failed: ") + e.what(),
+                         market_id);
     return std::nullopt;
   }
 
   nlohmann::json j = nlohmann::json::parse(raw, nullptr, false);
-  if (!j.is_object()) return std::nullopt;
+  if (j.is_discarded() || !j.is_object()) {
+    bot::util::warn_once("polymarket", "resolution JSON was not an object",
+                         market_id);
+    return std::nullopt;
+  }
   return parse_resolution_json(j);
 }

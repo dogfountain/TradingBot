@@ -2,6 +2,7 @@
 
 #include "curl_http_client.hpp"
 
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,8 +27,26 @@ SpotPriceContext fetch_binance_spot_24h(const std::string& symbol,
 /** Lightweight GET /api/v3/ping; throws on transport/HTTP error. */
 void binance_ping_api(CurlHttpClient& http);
 
-/** One fetch per symbol per poll; uses cache_by_symbol. */
-SpotPriceContext spot_for_question(
-    const std::string& question,
-    std::unordered_map<std::string, SpotPriceContext>& cache_by_symbol,
-    CurlHttpClient& http, bool enable_binance);
+/**
+ * Thread-safe cache of the latest fetched spot context per symbol. Owns the
+ * mutex so multiple threads (worker, TUI) can read/write safely; prior API
+ * passed a bare unordered_map by reference which was racy.
+ */
+class SpotPriceCache {
+ public:
+  /** Return a cached entry if present; otherwise std::nullopt. */
+  std::optional<SpotPriceContext> get(const std::string& symbol) const;
+  /** Insert/overwrite a cache entry. */
+  void put(const std::string& symbol, const SpotPriceContext& ctx);
+  /** Drop all entries (used at end of each poll cycle). */
+  void clear();
+
+ private:
+  mutable std::mutex mu_;
+  std::unordered_map<std::string, SpotPriceContext> entries_;
+};
+
+/** One fetch per symbol per poll; uses a thread-safe cache. */
+SpotPriceContext spot_for_question(const std::string& question,
+                                   SpotPriceCache& cache, CurlHttpClient& http,
+                                   bool enable_binance);
