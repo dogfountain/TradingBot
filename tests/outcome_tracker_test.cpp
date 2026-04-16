@@ -48,13 +48,11 @@ TEST(OutcomeTrackerBasic, ConstructorCreatesCsvAndPendingFiles) {
   EXPECT_TRUE(fs::exists(csv));
   EXPECT_TRUE(fs::exists(pending));
 
-  // CSV must have a header line.
   std::ifstream f(csv);
   std::string header;
   std::getline(f, header);
   EXPECT_FALSE(header.empty());
 
-  // Cleanup (best-effort).
   fs::remove(csv);
   fs::remove(pending);
   fs::remove(outcome_stats_path_from_csv(csv));

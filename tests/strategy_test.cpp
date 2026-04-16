@@ -1,7 +1,11 @@
-// Golden / snapshot tests for the strategy module.
-// These tests freeze the CURRENT behavior of `decide()` and `should_query_llm()`
-// so Phase 1 can produce a reviewable diff. When the Phase 1 rewrite lands,
-// the EV/Kelly expectations will need to be regenerated against the new math.
+// Phase-1 strategy tests. The Phase-0 golden file used per-share EV with a
+// fee-on-winning-leg-only model; Phase 1 switches to per-$1-staked EV with
+// fees on both legs. This rewrite is the "diff report" the plan gated on.
+//
+// Formulas (per $1 of intended stake, YES at `price`, fee `f`):
+//   net_win_per_$  = (1 - f)/price - (1 + f)
+//   net_loss_per_$ = (1 + f)
+//   ev_per_$       = p * (1 - f)/price - (1 + f)
 
 #include "strategy.hpp"
 #include "types.hpp"
@@ -17,7 +21,7 @@ StrategyConfig default_cfg() {
   StrategyConfig c;
   c.kelly_base_usd = 10000.0;
   c.kelly_fraction = 0.25;
-  c.min_ev_threshold = 0.05;
+  c.min_ev_threshold = 0.02;  // matches new default
   c.min_edge = 0.02;
   c.min_bet_size_usd = 1.0;
   c.max_bet_size_usd = 1000.0;
@@ -28,35 +32,47 @@ StrategyConfig default_cfg() {
 
 }  // namespace
 
-TEST(StrategyGolden, SkipWhenEdgeBelowMin) {
-  // p = 0.50 vs price 0.50 → edge = 0.0 < min_edge, SKIP.
+TEST(StrategyMath, SkipWhenEdgeBelowMin) {
+  // p == price: edge = 0 < min_edge, SKIP with BelowMinEdge.
   const auto d = decide(0.50, 0.50, default_cfg());
   EXPECT_EQ(d.action, Decision::Action::SKIP);
+  EXPECT_EQ(d.reason, Decision::Reason::BelowMinEdge);
   EXPECT_DOUBLE_EQ(d.position_size_usd, 0.0);
 }
 
-TEST(StrategyGolden, SkipWhenEvBelowThreshold) {
-  // p = 0.55 vs price 0.50 (edge 0.05 passes), but per-share EV stays small.
-  // Current formula: EV = 0.55*(0.50*0.98) - 0.45*0.50 = 0.2695 - 0.225 = 0.0445
-  // Below current 0.05 threshold.
-  const auto d = decide(0.55, 0.50, default_cfg());
-  EXPECT_EQ(d.action, Decision::Action::SKIP);
-  EXPECT_NEAR(d.ev, 0.0445, 1e-9);
+TEST(StrategyMath, EvPerDollarFormulaIsExact) {
+  // p=0.55, price=0.50, fee=0.02 -> ev = 0.55*0.98/0.50 - 1.02 = 0.058.
+  auto cfg = default_cfg();
+  cfg.min_edge = 0.0;  // isolate EV check
+  const auto d = decide(0.55, 0.50, cfg);
+  EXPECT_NEAR(d.ev, 0.058, 1e-12);
 }
 
-TEST(StrategyGolden, BuyHighConviction) {
-  // Strong edge: p = 0.80 vs price 0.40. Large per-share EV passes all gates.
+TEST(StrategyMath, BelowMinEvStillLogsEv) {
+  auto cfg = default_cfg();
+  cfg.min_ev_threshold = 0.10;  // force reject
+  cfg.min_edge = 0.0;
+  const auto d = decide(0.55, 0.50, cfg);
+  EXPECT_EQ(d.action, Decision::Action::SKIP);
+  EXPECT_EQ(d.reason, Decision::Reason::BelowMinEv);
+  EXPECT_NEAR(d.ev, 0.058, 1e-12);
+}
+
+TEST(StrategyMath, BuyHighConviction) {
+  // p=0.80, price=0.40, fee=0.02:
+  //   ev = 0.80*0.98/0.40 - 1.02 = 1.96 - 1.02 = 0.94 per $1.
   const auto d = decide(0.80, 0.40, default_cfg());
   ASSERT_EQ(d.action, Decision::Action::BUY);
+  EXPECT_EQ(d.reason, Decision::Reason::Ok);
+  EXPECT_NEAR(d.ev, 0.94, 1e-12);
   EXPECT_GT(d.position_size_usd, 0.0);
   EXPECT_LE(d.position_size_usd, default_cfg().max_bet_size_usd);
+  EXPECT_GT(d.raw_kelly, 0.0);
   EXPECT_GT(d.kelly_fraction, 0.0);
-  // Golden EV: 0.80*(0.60*0.98) - 0.20*0.40 = 0.4704 - 0.08 = 0.3904.
-  EXPECT_NEAR(d.ev, 0.3904, 1e-9);
+  EXPECT_LE(d.kelly_fraction, d.raw_kelly);
 }
 
-TEST(StrategyGolden, SizeClampedToMaxBet) {
-  // With a huge kelly_base, position should cap at max_bet_size_usd.
+TEST(StrategyMath, SizeClampedToMaxBet) {
   auto cfg = default_cfg();
   cfg.kelly_base_usd = 1'000'000.0;
   const auto d = decide(0.90, 0.30, cfg);
@@ -64,20 +80,55 @@ TEST(StrategyGolden, SizeClampedToMaxBet) {
   EXPECT_DOUBLE_EQ(d.position_size_usd, cfg.max_bet_size_usd);
 }
 
-TEST(StrategyGolden, ClampsInputsToLegalRange) {
-  // p > 1 is clamped (current, buggy behavior -- locked in for Phase 0 baseline).
-  const auto d = decide(1.50, 0.40, default_cfg());
+TEST(StrategyMath, RawKellyCappedByConfig) {
+  auto cfg = default_cfg();
+  cfg.max_raw_kelly = 0.05;
+  const auto d = decide(0.95, 0.10, cfg);
   ASSERT_EQ(d.action, Decision::Action::BUY);
-  // With p clamped to 1.0 the EV should equal win_payout = (1-0.40)*(1-0.02) = 0.588.
-  EXPECT_NEAR(d.ev, 0.588, 1e-9);
+  EXPECT_DOUBLE_EQ(d.raw_kelly, 0.05);
 }
 
-TEST(StrategyGolden, ClampsPriceAwayFromZero) {
-  // price below 0.001 -> clamped, avoids division by zero in Kelly `b`.
-  const auto d = decide(0.5, 0.0, default_cfg());
-  // p - price_clamped = 0.5 - 0.001 = 0.499 > min_edge, so branch past the edge
-  // check; EV = 0.5*(0.999*0.98) - 0.5*0.001 = 0.48951 - 0.0005 = 0.48901.
-  EXPECT_NEAR(d.ev, 0.48901, 1e-9);
+TEST(StrategyMath, InvalidProbabilityRejected) {
+  const auto low  = decide(0.0, 0.50, default_cfg());
+  const auto high = decide(1.0, 0.50, default_cfg());
+  const auto nan  = decide(std::nan(""), 0.50, default_cfg());
+  EXPECT_EQ(low.reason,  Decision::Reason::InvalidProb);
+  EXPECT_EQ(high.reason, Decision::Reason::InvalidProb);
+  EXPECT_EQ(nan.reason,  Decision::Reason::InvalidProb);
+}
+
+TEST(StrategyMath, InvalidPriceRejected) {
+  const auto zero = decide(0.5, 0.0, default_cfg());
+  const auto one  = decide(0.5, 1.0, default_cfg());
+  const auto neg  = decide(0.5, -1.0, default_cfg());
+  EXPECT_EQ(zero.reason, Decision::Reason::InvalidPrice);
+  EXPECT_EQ(one.reason,  Decision::Reason::InvalidPrice);
+  EXPECT_EQ(neg.reason,  Decision::Reason::InvalidPrice);
+}
+
+TEST(StrategyMath, InvalidFeeRejected) {
+  auto cfg = default_cfg();
+  cfg.fee_rate = -0.01;
+  const auto d = decide(0.55, 0.50, cfg);
+  EXPECT_EQ(d.reason, Decision::Reason::InvalidFee);
+}
+
+TEST(StrategyMath, InvalidConfigRejected) {
+  auto cfg = default_cfg();
+  cfg.max_bet_size_usd = -1.0;
+  const auto d = decide(0.55, 0.50, cfg);
+  EXPECT_EQ(d.reason, Decision::Reason::InvalidConfig);
+}
+
+TEST(StrategyMath, ZeroFeeReproducesSimpleOdds) {
+  // With no fee, ev = (p - price)/price and Kelly b = (1-price)/price.
+  auto cfg = default_cfg();
+  cfg.fee_rate = 0.0;
+  cfg.min_edge = 0.0;
+  const auto d = decide(0.7, 0.5, cfg);
+  EXPECT_NEAR(d.ev, 0.4, 1e-12);           // 0.7/0.5 - 1 = 0.4
+  // Kelly: b = 1; f* = (0.7*1 - 0.3)/1 = 0.4
+  EXPECT_NEAR(d.raw_kelly, 0.4, 1e-12);
 }
 
 TEST(FilterGolden, BlocksBelowMinVolume) {

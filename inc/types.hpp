@@ -12,23 +12,58 @@ struct MarketSnapshot {
   double volume = 0.0;
   double open_interest = 0.0;
 
+  // Market-implied YES probability, before any fee adjustment.
   double implied_probability() const { return yes_price; }
 };
 
 struct Decision {
   enum class Action { BUY, SKIP };
+
+  // Why a decision ended the way it did. BUY uses `Ok`; every SKIP path
+  // records a concrete reason so the TUI and log can aggregate skip causes.
+  enum class Reason {
+    Ok,
+    BelowMinEdge,
+    BelowMinEv,
+    BelowMinBet,
+    LowConfidence,
+    NotTopEv,
+    GateBlocked,
+    InvalidProb,
+    InvalidPrice,
+    InvalidFee,
+    InvalidConfig,
+    Unknown,
+  };
+
   Action action = Action::SKIP;
+  Reason reason = Reason::Unknown;
   double position_size_usd = 0.0;
+  // EV is per $1 staked (after fees, both sides). Post-Phase-1 convention.
   double ev = 0.0;
+  // Raw Kelly fraction before applying `kelly_fraction` multiplier.
+  double raw_kelly = 0.0;
+  // Applied fractional Kelly used to size `position_size_usd`.
   double kelly_fraction = 0.0;
   double log_return = 0.0;
   std::time_t timestamp = 0;
 
-  static Decision skip() {
-    return {Action::SKIP, 0.0, 0.0, 0.0, 0.0, std::time(nullptr)};
+  static Decision skip(Reason r = Reason::Unknown) {
+    Decision d;
+    d.action = Action::SKIP;
+    d.reason = r;
+    d.timestamp = std::time(nullptr);
+    return d;
   }
-  /** SKIP with computed EV (e.g. below min_ev or min bet size) for logging/TUI. */
-  static Decision skip_with_ev(double ev) {
-    return {Action::SKIP, 0.0, ev, 0.0, 0.0, std::time(nullptr)};
+  // SKIP with computed EV attached (e.g. below min_ev or min bet size).
+  static Decision skip_with_ev(double ev, Reason r = Reason::Unknown) {
+    Decision d;
+    d.action = Action::SKIP;
+    d.reason = r;
+    d.ev = ev;
+    d.timestamp = std::time(nullptr);
+    return d;
   }
 };
+
+const char* to_string(Decision::Reason r);

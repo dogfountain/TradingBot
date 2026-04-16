@@ -265,7 +265,7 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       const double price = market.yes_price;
       const bool filter_passed = should_query_llm(market, filter, now);
       if (show_rejected && !filter_passed) {
-        const Decision d = Decision::skip();
+        const Decision d = Decision::skip(Decision::Reason::Unknown);
         logger.log(market, price, price, false, false, d, risk.get_loss_today_usd(),
                    strat, signal_ttl_sec(market, d));
         tui_push_log(tui, market, price, price, false, false, d,
@@ -308,13 +308,15 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       if (skip_low_conf && !cache_hit && llm &&
           conf == LlmConfidence::Low &&
           decision.action == Decision::Action::BUY) {
-        decision = Decision::skip_with_ev(decision.ev);
+        decision = Decision::skip_with_ev(decision.ev,
+                                          Decision::Reason::LowConfidence);
         skip_reason = "low_confidence";
       }
 
       if (decision.action == Decision::Action::BUY && outcomes &&
           !outcomes->allows_buy()) {
-        decision = Decision::skip_with_ev(decision.ev);
+        decision = Decision::skip_with_ev(decision.ev,
+                                          Decision::Reason::GateBlocked);
         skip_reason = "gate";
       }
 
@@ -346,7 +348,8 @@ void run_bot_loop(PolymarketClient& pm, const MarketFilter& filter,
       for (std::size_t k = static_cast<std::size_t>(scan_top_buys);
            k < buy_idx.size(); ++k) {
         const std::size_t i = buy_idx[k];
-        work[i].decision = Decision::skip_with_ev(work[i].decision.ev);
+        work[i].decision = Decision::skip_with_ev(work[i].decision.ev,
+                                                  Decision::Reason::NotTopEv);
         work[i].skip_reason = "not_top_ev";
       }
     }
@@ -488,10 +491,23 @@ int main() {
   risk_cfg.max_exposure_per_market_usd =
       env_double("RISK_MAX_EXPOSURE_PER_MARKET_USD",
                  risk_cfg.max_exposure_per_market_usd);
-  risk_cfg.max_daily_loss_usd =
-      env_double("RISK_MAX_DAILY_LOSS_USD", risk_cfg.max_daily_loss_usd);
+  // Canonical name post-Phase-1 is RISK_MAX_DAILY_NET_LOSS_USD. Accept the
+  // legacy RISK_MAX_DAILY_LOSS_USD with a one-time deprecation warning so
+  // existing .env files keep working.
+  {
+    const char* new_name = std::getenv("RISK_MAX_DAILY_NET_LOSS_USD");
+    const char* old_name = std::getenv("RISK_MAX_DAILY_LOSS_USD");
+    if (new_name && new_name[0]) {
+      risk_cfg.max_daily_net_loss_usd = std::strtod(new_name, nullptr);
+    } else if (old_name && old_name[0]) {
+      risk_cfg.max_daily_net_loss_usd = std::strtod(old_name, nullptr);
+      std::cerr << "[deprecation] RISK_MAX_DAILY_LOSS_USD is renamed to "
+                   "RISK_MAX_DAILY_NET_LOSS_USD (net PnL semantics).\n";
+    }
+  }
   risk_cfg.max_daily_trades =
       env_int("RISK_MAX_DAILY_TRADES", risk_cfg.max_daily_trades);
+  risk_cfg.rolling_24h = env_bool("RISK_DAILY_ROLLING", false);
 
   ProbabilityCache prob_cache(env_int("PROB_CACHE_TTL_SEC", 300));
 
