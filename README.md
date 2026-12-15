@@ -1,6 +1,8 @@
-# Polymarket AI Bot
+# TradingBot
 
-C++ trading daemon matching **Architecture v2**: market scan → **pre-LLM filter** → **probability cache** → LLM (optional) → Kelly/EV **strategy** (hot `decide()`, no virtuals) → **risk** → **execution** (paper by default). HTTP uses **libcurl** with a small RAII wrapper. JSON via vendored [nlohmann/json](https://github.com/nlohmann/json).
+[![CI](https://github.com/dogfountain/TradingBot/actions/workflows/ci.yml/badge.svg)](https://github.com/dogfountain/TradingBot/actions/workflows/ci.yml)
+
+A Polymarket AI bot. C++ trading daemon matching **Architecture v2**: market scan → **pre-LLM filter** → **probability cache** → LLM (optional) → Kelly/EV **strategy** (hot `decide()`, no virtuals) → **risk** → **execution** (paper by default). HTTP uses **libcurl** with a small RAII wrapper. JSON via vendored [nlohmann/json](https://github.com/nlohmann/json).
 
 ## Build
 
